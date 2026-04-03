@@ -1,0 +1,238 @@
+---
+title: 'Pattern layout'
+description: 'Format log output with conversion patterns using PatternLayoutEncoder and PatternLayout.'
+---
+
+`PatternLayoutEncoder` is the standard encoder for text-based appenders. It internally creates a `PatternLayout`, converts each log event to a string using your pattern, and writes the UTF-8 bytes to the appender's output stream. Use `PatternLayoutEncoder` with any `OutputStreamAppender` (console, file, rolling file). Use `PatternLayout` directly only when wrapping it manually inside `LayoutWrappingEncoder`.
+
+## Basic configuration
+
+<CodeGroup>
+
+```xml Console appender
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+```xml File appender
+<configuration>
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>app.log</file>
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+</CodeGroup>
+
+## Encoder properties
+
+<ParamField path="pattern" type="String" required>
+  The conversion pattern string. Uses `%`-prefixed conversion words to insert event data. See the [conversion word reference](#conversion-word-reference) below.
+</ParamField>
+
+<ParamField path="outputPatternAsHeader" type="boolean" default="false">
+  When `true`, writes the pattern string as a comment header at the top of log files. Useful for diagnosing which pattern produced a log file.
+</ParamField>
+
+<ParamField path="charset" type="String" default="system default">
+  Character encoding for byte output. Example: `UTF-8`.
+</ParamField>
+
+<Note>
+  `immediateFlush` is a property of the enclosing `Appender`, not the encoder. Set it on `<appender>` directly (e.g., `<immediateFlush>false</immediateFlush>`). Setting it on the encoder emits a warning and is deprecated since 1.2.0.
+</Note>
+
+## Conversion word reference
+
+Every conversion word is prefixed with `%`. Words marked with an asterisk (`*`) are aliases for the same converter.
+
+### Time and sequence
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%d`, `%date` | Event timestamp. Accepts a `java.time` format pattern and optional timezone/locale as options. Defaults to ISO 8601 format. | `%d{HH:mm:ss.SSS}` |
+| `%r`, `%relative` | Milliseconds elapsed since application start. | `%r` |
+| `%ep`, `%epoch` | Unix epoch timestamp in milliseconds. | `%ep` |
+| `%ms`, `%micros` | Microsecond component of the event timestamp (0–999). | `%ms` |
+| `%lsn` | Local sequence number — monotonically increasing counter per logger context. | `%lsn` |
+| `%sn`, `%sequenceNumber` | Global sequence number from the logging event. | `%sn` |
+
+**Date format options:**
+- `%d{HH:mm:ss.SSS}` — time only
+- `%d{yyyy-MM-dd HH:mm:ss.SSS}` — full date and time
+- `%d{ISO8601}` — ISO 8601 (`yyyy-MM-dd'T'HH:mm:ss.SSSZ`)
+- `%d{STRICT}` — strict ISO 8601 with nanosecond precision
+- `%d{HH:mm:ss.SSS, UTC}` — with explicit timezone
+- `%d{HH:mm:ss.SSS, Europe/Paris, fr}` — with timezone and locale
+
+### Level and thread
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%p`, `%le`, `%level` | Log level (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`). | `%-5level` |
+| `%t`, `%thread` | Name of the thread that logged the event. | `%thread` |
+
+### Logger and caller location
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%lo`, `%c`, `%logger` | Logger name. Accepts a precision specifier to abbreviate package segments. | `%logger{36}` |
+| `%C`, `%class` | Fully-qualified class name of the caller. **Slow — requires stack inspection.** | `%C` |
+| `%M`, `%method` | Method name of the caller. **Slow.** | `%M` |
+| `%L`, `%line` | Line number of the caller. **Slow.** | `%L` |
+| `%F`, `%file` | Source file name of the caller. **Slow.** | `%F` |
+| `%caller` | Full caller data block (class, method, file, line). Accepts a depth option. **Slow.** | `%caller{2}` |
+
+<Warning>
+  `%C`, `%M`, `%L`, `%F`, and `%caller` all require stack trace inspection on every log call, which significantly degrades throughput. Avoid them in production unless necessary.
+</Warning>
+
+**Logger precision specifier:** `%logger{n}` limits the logger name to approximately `n` characters by abbreviating package segments. For example, `%logger{36}` with logger `ch.qos.logback.classic.PatternLayout` produces `c.q.l.classic.PatternLayout`.
+
+### Message and exception
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%m`, `%msg`, `%message` | The formatted log message (with substituted arguments). | `%msg` |
+| `%ex`, `%exception`, `%throwable` | Exception stack trace. Appended automatically if not present (see `EnsureExceptionHandling`). | `%ex` |
+| `%xEx`, `%xException`, `%xThrowable` | Extended stack trace with packaging information (JAR file, version). | `%xEx` |
+| `%rEx`, `%rootException` | Stack trace printed root-cause first instead of outermost-cause first. | `%rEx` |
+| `%nopex`, `%nopexception` | Suppress exception output entirely. | `%nopex` |
+
+### MDC and structured data
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%X{key}`, `%mdc{key}` | Single MDC value for the given key. Accepts a default: `%X{userId:-anonymous}`. | `%X{requestId}` |
+| `%X`, `%mdc` | All MDC entries formatted as `key1=val1, key2=val2`. | `%mdc` |
+| `%marker` | Marker name(s) attached to the event. | `%marker` |
+| `%kvp` | Key-value pairs attached to the event (SLF4J fluent API). | `%kvp` |
+| `%maskedKvp` | Key-value pairs with sensitive values masked. | `%maskedKvp` |
+
+### Context and miscellaneous
+
+| Word(s) | Description | Example |
+|---|---|---|
+| `%cn`, `%contextName` | Logger context name. | `%cn` |
+| `%property{key}` | Value of a logback context property. | `%property{LOG_PATH}` |
+| `%n` | Platform-specific line separator (`\n` on Unix, `\r\n` on Windows). | `%n` |
+
+### ANSI color converters
+
+These are composite converters — they wrap other content in ANSI escape codes. Supported only on terminals that interpret ANSI; on Windows, enable Jansi (see [highlighted.xml](https://github.com/qos-ch/logback/blob/master/logback-examples/src/main/resources/chapters/layouts/highlighted.xml)).
+
+| Word | Color |
+|---|---|
+| `%black(…)` | Black |
+| `%red(…)` | Red |
+| `%green(…)` | Green |
+| `%yellow(…)` | Yellow |
+| `%blue(…)` | Blue |
+| `%magenta(…)` | Magenta |
+| `%cyan(…)` | Cyan |
+| `%white(…)` | White |
+| `%gray(…)` | Gray |
+| `%boldRed(…)` | Bold red |
+| `%boldGreen(…)` | Bold green |
+| `%boldYellow(…)` | Bold yellow |
+| `%boldBlue(…)` | Bold blue |
+| `%boldMagenta(…)` | Bold magenta |
+| `%boldCyan(…)` | Bold cyan |
+| `%boldWhite(…)` | Bold white |
+| `%highlight(…)` | Level-aware color: bold red for ERROR, red for WARN, blue for INFO, default for others |
+
+## Format modifiers
+
+Format modifiers appear between `%` and the conversion word to control padding, truncation, and alignment. The syntax is:
+
+```
+%[flags][minWidth][.maxWidth]conversionWord
+```
+
+| Modifier | Effect |
+|---|---|
+| `%20logger` | Right-align logger name; pad with spaces on the left to at least 20 characters. |
+| `%-20logger` | Left-align logger name; pad with spaces on the right to at least 20 characters. |
+| `%.30logger` | Truncate from the **beginning** if logger name exceeds 30 characters. |
+| `%20.30logger` | At least 20 characters wide, at most 30 (truncates from left if over). |
+| `%-20.30logger` | Same, but left-aligned. |
+| `%-5level` | Left-align log level in a 5-character field (the most common idiom). |
+
+**Truncation removes from the front** of the string unless the `–` flag is also present on the max-width, which truncates from the end.
+
+## Parentheses grouping
+
+Wrap multiple conversion words in parentheses to apply a single color or format modifier to the whole group:
+
+```
+%red(%d{HH:mm:ss.SSS} [%thread])
+```
+
+Use `\(` and `\)` to emit literal parentheses in output.
+
+## Examples
+
+<Tabs>
+  <Tab title="Basic readable">
+    ```xml
+    <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+    ```
+    **Output:**
+    ```
+    14:23:01.123 [main] INFO  com.example.App - Application started
+    ```
+  </Tab>
+  <Tab title="ANSI colored (from source)">
+    ```xml
+    <!-- highlighted.xml from logback-examples -->
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+      <!-- withJansi enables ANSI on Windows via the Jansi library -->
+      <withJansi>true</withJansi>
+      <encoder>
+        <pattern>%date [%thread] %highlight(%-5level) %cyan(%-15logger{15}) %X - %msg %n</pattern>
+      </encoder>
+    </appender>
+    ```
+  </Tab>
+  <Tab title="With MDC and context">
+    ```xml
+    <pattern>%d{ISO8601} %-5level [%thread] %logger{30} [%X{requestId}] - %msg%n</pattern>
+    ```
+    **Output:**
+    ```
+    2026-04-03T14:23:01.123+0000 INFO  [http-nio-8080-exec-1] com.example.OrderService [a3f2c1] - Order placed
+    ```
+  </Tab>
+  <Tab title="Pattern as file header">
+    ```xml
+    <encoder>
+      <pattern>%d %-5level %logger - %msg%n</pattern>
+      <outputPatternAsHeader>true</outputPatternAsHeader>
+    </encoder>
+    ```
+    The log file begins with:
+    ```
+    #logback.classic pattern: %d %-5level %logger - %msg%n
+    ```
+  </Tab>
+</Tabs>
+
+<Tip>
+  For machine-readable logs destined for a log aggregator, consider [`JsonEncoder`](/layouts/json-encoder) instead of a text pattern.
+</Tip>

@@ -1,0 +1,368 @@
+---
+title: 'Encoders and layouts'
+description: 'API reference for Encoder<E>, Layout<E>, PatternLayoutEncoder, and JsonEncoder — the components that format log events for output.'
+---
+
+## Overview
+
+Logback separates the concerns of formatting and writing through two complementary abstractions:
+
+| Abstraction | Returns | Used by |
+|---|---|---|
+| `Layout<E>` | `String` | `LayoutWrappingEncoder`, older configurations |
+| `Encoder<E>` | `byte[]` | Appenders with an `OutputStream` directly |
+
+**When to use which:** Encoders work directly with the output stream and avoid the intermediate string allocation imposed by layouts. `PatternLayoutEncoder` bridges the two by holding a `PatternLayout` internally and wrapping it in `LayoutWrappingEncoder`. For new configurations, prefer an encoder over a bare layout.
+
+---
+
+## `Encoder<E>` interface
+
+```java
+package ch.qos.logback.core.encoder;
+
+public interface Encoder<E> extends ContextAware, LifeCycle
+```
+
+### `encode(E event)`
+
+```java
+byte[] encode(E event)
+```
+
+Encodes a single logging event as a byte array ready to be written to an output stream.
+
+<ParamField path="event" type="E" required>
+  The event to encode.
+</ParamField>
+
+<ResponseField name="return" type="byte[]">
+  The encoded representation of the event.
+</ResponseField>
+
+### `headerBytes()`
+
+```java
+byte[] headerBytes()
+```
+
+Returns bytes to write at the beginning of an output stream (e.g., when opening a log file). Called once when the stream is opened.
+
+<ResponseField name="return" type="byte[]">
+  Header bytes. `null` values are permitted.
+</ResponseField>
+
+### `footerBytes()`
+
+```java
+byte[] footerBytes()
+```
+
+Returns bytes to write at the end of an output stream (e.g., before the file is closed).
+
+<ResponseField name="return" type="byte[]">
+  Footer bytes. `null` values are permitted.
+</ResponseField>
+
+`Encoder` also inherits lifecycle methods `start()` / `stop()` / `isStarted()` from `LifeCycle`, and context access from `ContextAware`.
+
+---
+
+## `Layout<E>` interface
+
+```java
+package ch.qos.logback.core;
+
+public interface Layout<E> extends ContextAware, LifeCycle
+```
+
+### `doLayout(E event)`
+
+```java
+String doLayout(E event)
+```
+
+Formats the event and returns it as a `String`. The returned string is typically converted to bytes by a wrapping encoder using a configured `Charset`.
+
+<ParamField path="event" type="E" required>
+  The event to format.
+</ParamField>
+
+<ResponseField name="return" type="String">
+  The formatted event string.
+</ResponseField>
+
+### `getFileHeader()`
+
+```java
+String getFileHeader()
+```
+
+<ResponseField name="return" type="String">
+  Content to prepend at the very start of a log file. May be `null`.
+</ResponseField>
+
+### `getPresentationHeader()`
+
+```java
+String getPresentationHeader()
+```
+
+<ResponseField name="return" type="String">
+  Content to write after the file header, before any events. May be `null`. For example, an HTML layout uses this for `<body>`.
+</ResponseField>
+
+### `getPresentationFooter()`
+
+```java
+String getPresentationFooter()
+```
+
+<ResponseField name="return" type="String">
+  Content to write after the last event and before the file footer. May be `null`.
+</ResponseField>
+
+### `getFileFooter()`
+
+```java
+String getFileFooter()
+```
+
+<ResponseField name="return" type="String">
+  Content to append at the very end of a log file. May be `null`.
+</ResponseField>
+
+### `getContentType()`
+
+```java
+String getContentType()
+```
+
+<ResponseField name="return" type="String">
+  The MIME content type appropriate for this layout's output (e.g., `"text/plain"` or `"text/html"`).
+</ResponseField>
+
+---
+
+## `PatternLayoutEncoder`
+
+```java
+package ch.qos.logback.classic.encoder;
+
+public class PatternLayoutEncoder extends PatternLayoutEncoderBase<ILoggingEvent>
+```
+
+Hierarchy: `PatternLayoutEncoder` → `PatternLayoutEncoderBase<E>` → `LayoutWrappingEncoder<E>` → `EncoderBase<E>`
+
+`PatternLayoutEncoder` is the most commonly used encoder. On `start()` it creates a `PatternLayout` with the configured pattern and wraps it so that `encode()` delegates to `PatternLayout.doLayout()` and converts the result to bytes.
+
+### Configuration properties
+
+<ParamField path="pattern" type="String" required>
+  The conversion pattern string. Uses SLF4J/logback conversion specifiers such as `%d`, `%level`, `%logger`, `%msg`, `%n`, `%thread`, `%ex`, and so on.
+
+  Example: `"%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n"`
+</ParamField>
+
+<ParamField path="charset" type="Charset" default="system default">
+  The character set used when converting the formatted string to bytes. Set in XML as `<charset>UTF-8</charset>`. Defaults to the JVM's default charset when `null`.
+</ParamField>
+
+<ParamField path="outputPatternAsHeader" type="boolean" default="false">
+  When `true`, the pattern string itself is written as the first line of the output (the presentation header). Useful for identifying the log format in archived files. Available since 1.0.3.
+</ParamField>
+
+<ParamField path="immediateFlush" type="boolean">
+  Deprecated since 1.2.0. Set `immediateFlush` on the enclosing `OutputStreamAppender` instead of on the encoder. If set here, logback emits a warning and forwards the value to the parent appender.
+</ParamField>
+
+### Accessor methods
+
+```java
+public String getPattern()
+public void setPattern(String pattern)
+
+public boolean isOutputPatternAsHeader()
+public void setOutputPatternAsHeader(boolean outputPatternAsHeader)
+
+public Charset getCharset()
+public void setCharset(Charset charset)
+```
+
+### XML configuration example
+
+```xml
+<appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+  <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+    <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+    <charset>UTF-8</charset>
+  </encoder>
+</appender>
+```
+
+---
+
+## `JsonEncoder`
+
+```java
+package ch.qos.logback.classic.encoder;
+
+public class JsonEncoder extends EncoderBase<ILoggingEvent>
+```
+
+Available since 1.3.8 / 1.4.8. Produces one JSON object per line ([JSON Lines](https://jsonlines.org/) format), making output suitable for ingestion by log aggregators (Elasticsearch, Loki, Splunk, etc.).
+
+Each event is encoded as a UTF-8 JSON object followed by a line separator. `headerBytes()` and `footerBytes()` both return empty byte arrays.
+
+### Output fields
+
+By default `JsonEncoder` includes the following fields in every JSON object:
+
+| JSON key | Source | Default enabled |
+|---|---|---|
+| `sequenceNumber` | `event.getSequenceNumber()` | `true` |
+| `timestamp` | `event.getTimeStamp()` (epoch ms) | `true` |
+| `nanoseconds` | `event.getNanoseconds()` | `true` |
+| `level` | `event.getLevel().levelStr` | `true` |
+| `threadName` | `event.getThreadName()` | `true` |
+| `loggerName` | `event.getLoggerName()` | `true` |
+| `context` | `event.getLoggerContextVO()` | `true` |
+| `markers` | `event.getMarkerList()` | `true` |
+| `mdc` | `event.getMDCPropertyMap()` | `true` |
+| `kvpList` | `event.getKeyValuePairs()` | `true` |
+| `message` | `event.getMessage()` (raw, unformatted) | `true` |
+| `formattedMessage` | `event.getFormattedMessage()` | **`false`** |
+| `arguments` | `event.getArgumentArray()` | `true` |
+| `throwable` | `event.getThrowableProxy()` | `true` |
+
+The `context` object contains `name`, `birthdate`, and `properties` sub-fields.
+
+### Configuration properties
+
+<ParamField path="withSequenceNumber" type="boolean" default="true">
+  Include the monotonically increasing sequence number (`sequenceNumber` field).
+</ParamField>
+
+<ParamField path="withTimestamp" type="boolean" default="true">
+  Include the event timestamp in epoch milliseconds (`timestamp` field).
+</ParamField>
+
+<ParamField path="withNanoseconds" type="boolean" default="true">
+  Include the nanosecond component of the timestamp (`nanoseconds` field).
+</ParamField>
+
+<ParamField path="withLevel" type="boolean" default="true">
+  Include the log level string (`level` field).
+</ParamField>
+
+<ParamField path="withThreadName" type="boolean" default="true">
+  Include the name of the thread that logged the event (`threadName` field).
+</ParamField>
+
+<ParamField path="withLoggerName" type="boolean" default="true">
+  Include the logger name (`loggerName` field).
+</ParamField>
+
+<ParamField path="withContext" type="boolean" default="true">
+  Include the logger context object (`context` field containing `name`, `birthdate`, and `properties`).
+</ParamField>
+
+<ParamField path="withMarkers" type="boolean" default="true">
+  Include the list of SLF4J markers attached to the event (`markers` array). The field is omitted entirely when the marker list is `null`.
+</ParamField>
+
+<ParamField path="withMDC" type="boolean" default="true">
+  Include MDC (Mapped Diagnostic Context) key-value pairs (`mdc` object).
+</ParamField>
+
+<ParamField path="withKVPList" type="boolean" default="true">
+  Include key-value pairs attached via the SLF4J fluent API (`kvpList` array). The field is omitted when the list is empty or `null`.
+</ParamField>
+
+<ParamField path="withMessage" type="boolean" default="true">
+  Include the raw (unformatted) log message (`message` field).
+</ParamField>
+
+<ParamField path="withFormattedMessage" type="boolean" default="false">
+  Include the fully formatted message with arguments substituted (`formattedMessage` field). Disabled by default to avoid redundancy when `withMessage` and `withArguments` are both enabled.
+</ParamField>
+
+<ParamField path="withArguments" type="boolean" default="true">
+  Include the argument array used for message formatting (`arguments` array). The field is omitted when the array is `null`.
+</ParamField>
+
+<ParamField path="withThrowable" type="boolean" default="true">
+  Include throwable information including the class name, message, stack trace, cause chain, and suppressed exceptions (`throwable` object). The field is present with a `null` value when no throwable is attached.
+</ParamField>
+
+### Extensibility
+
+`JsonEncoder` is designed for subclassing. The following protected methods may be overridden:
+
+```java
+protected void appendLoggerContext(StringBuilder sb, LoggerContextVO loggerContextVO)
+protected void appendThrowableProxy(StringBuilder sb, String attributeName, IThrowableProxy itp)
+protected void appendMarkers(StringBuilder sb, ILoggingEvent event)
+protected void appendMDC(StringBuilder sb, ILoggingEvent event)
+protected void appendKeyValuePairs(StringBuilder sb, ILoggingEvent event)
+protected void appendArgumentArray(StringBuilder sb, ILoggingEvent event)
+protected void appendSTEPArray(StringBuilder sb, StackTraceElementProxy[] stepArray, int commonFrames)
+
+// Hook for custom top-level fields — no-op by default
+protected void appendCustomFields(StringBuilder sb, ILoggingEvent event)
+```
+
+Use `appendCustomFields` to add extra top-level fields without overriding `encode`:
+
+```java
+public class ExtendedJsonEncoder extends JsonEncoder {
+    @Override
+    protected void appendCustomFields(StringBuilder sb, ILoggingEvent event) {
+        sb.append(',');
+        // appenderMember is a protected helper
+        appenderMember(sb, "service", "my-service");
+    }
+}
+```
+
+### XML configuration example
+
+```xml
+<appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+  <encoder class="ch.qos.logback.classic.encoder.JsonEncoder">
+    <withSequenceNumber>false</withSequenceNumber>
+    <withNanoseconds>false</withNanoseconds>
+    <withContext>false</withContext>
+  </encoder>
+</appender>
+```
+
+Example output (formatted for readability — actual output is one line per event):
+
+```json
+{
+  "timestamp": 1640995200000,
+  "level": "INFO",
+  "threadName": "main",
+  "loggerName": "com.example.MyClass",
+  "mdc": {},
+  "message": "Hello {}",
+  "arguments": ["world"],
+  "throwable": null
+}
+```
+
+---
+
+## Encoder vs Layout: when to use each
+
+| Situation | Recommendation |
+|---|---|
+| Writing to a file or console | Use an encoder (`PatternLayoutEncoder` or `JsonEncoder`) |
+| Structured / machine-readable output | Use `JsonEncoder` |
+| Human-readable text output | Use `PatternLayoutEncoder` |
+| Implementing a custom format | Extend `EncoderBase<E>` and implement `encode()` |
+| Adapting an existing `Layout` to an appender | Wrap it in `LayoutWrappingEncoder` |
+| Legacy code using bare `Layout` | Wrap with `LayoutWrappingEncoder` or migrate to an encoder |
+
+`LayoutWrappingEncoder` bridges layouts and encoders by delegating `encode(event)` to `layout.doLayout(event)` and converting the resulting string to bytes using the configured `Charset`.

@@ -1,80 +1,215 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Add Logback to your project and write your first log messages in minutes."
 ---
 
-## Get started in three steps
+This guide takes you from zero to a working Logback setup. You will add the dependency, write a logger, create a basic configuration file, and run the application.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+- Java 11 or later
+- Maven or Gradle
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+## Step 1: Add the dependency
 
-### Step 2: Deploy your changes
+`logback-classic` is the only artifact you need to declare. It transitively pulls in `logback-core` and `slf4j-api`.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Tabs>
+  <Tab title="Maven">
+    Add the following to your `pom.xml`:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```xml pom.xml
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <version>1.5.18</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Gradle">
+    Add the following to your `build.gradle`:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```groovy build.gradle
+    dependencies {
+        implementation 'ch.qos.logback:logback-classic:1.5.18'
+    }
+    ```
 
-### Step 3: Go live
+    Or with the Kotlin DSL in `build.gradle.kts`:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```groovy build.gradle.kts
+    dependencies {
+        implementation("ch.qos.logback:logback-classic:1.5.18")
+    }
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+Logback 1.5.x requires a Java 11 runtime. If you are on Java 8, use Logback 1.4.x with the same `logback-classic` artifact ID.
+</Note>
+
+## Step 2: Write your first logger
+
+Logback implements SLF4J natively, so your application code only imports from `org.slf4j`. You never need to import Logback classes in production code.
+
+```java HelloWorld1.java
+package chapters.introduction;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class HelloWorld1 {
+
+    public static void main(String[] args) {
+
+        Logger logger = LoggerFactory.getLogger("chapters.introduction.HelloWorld1");
+        logger.debug("Hello world.");
+    }
+}
+```
+
+`LoggerFactory.getLogger` accepts either a `String` name or a `Class<?>`. Using the class is the most common idiom:
+
+```java
+Logger logger = LoggerFactory.getLogger(HelloWorld1.class);
+```
+
+Both produce a logger named after the fully qualified class name.
+
+## Step 3: Run without a configuration file
+
+If no `logback.xml` is found on the classpath, Logback configures itself automatically using its `BasicConfigurator`, which attaches a `ConsoleAppender` to the root logger at `DEBUG` level.
+
+Run the class above and you will see output similar to:
+
+```
+20:49:07.962 [main] DEBUG chapters.introduction.HelloWorld1 -- Hello world.
+```
+
+You can also print Logback's internal state to verify which configuration was loaded:
+
+```java HelloWorld2.java
+package chapters.introduction;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.core.util.StatusPrinter2;
+
+public class HelloWorld2 {
+
+    public static void main(String[] args) {
+        Logger logger = LoggerFactory.getLogger("chapters.introduction.HelloWorld2");
+        logger.debug("Hello world.");
+
+        // print internal state
+        LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+        new StatusPrinter2().print(lc);
+    }
+}
+```
+
+`StatusPrinter2.print` writes Logback's internal status messages — including which configuration file was found and any warnings — to `System.out`. This is useful when diagnosing configuration problems.
+
+<Note>
+  The older `StatusPrinter` class (static methods) is deprecated as of Logback 1.5.x. Use `StatusPrinter2` (instance methods) instead.
+</Note>
+
+## Step 4: Add a configuration file
+
+Place `logback.xml` at the root of your classpath (for Maven projects, that is `src/main/resources/logback.xml`). Logback discovers and applies it automatically on startup.
+
+```xml logback.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <!-- encoders are assigned the type
+         ch.qos.logback.classic.encoder.PatternLayoutEncoder by default -->
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+The pattern tokens used above:
+
+| Token | Meaning |
+|-------|---------|
+| `%d{HH:mm:ss.SSS}` | Timestamp formatted as hours:minutes:seconds.milliseconds |
+| `[%thread]` | Name of the thread that created the log event |
+| `%-5level` | Log level left-padded to 5 characters (e.g., `DEBUG`, `INFO `) |
+| `%logger{36}` | Logger name, abbreviated to at most 36 characters |
+| `-%kvp-` | Key-value pairs attached to the event (SLF4J 2.0 fluent API) |
+| `%msg%n` | The log message followed by a platform-line separator |
+
+## Step 5: Configure a named logger
+
+Use a `<logger>` element to set a different level for a specific package or class, without changing the root level:
+
+```xml logback.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <logger name="chapters.configuration" level="INFO" />
+
+  <!-- Strictly speaking, the level attribute is not necessary since -->
+  <!-- the level of the root level is set to DEBUG by default.       -->
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+
+</configuration>
+```
+
+With this configuration, any logger whose name starts with `chapters.configuration` will only emit `INFO` and above. All other loggers inherit `DEBUG` from the root.
+
+<Tip>
+Logger names follow the dot-separated Java package hierarchy. A level set on `com.example` is automatically inherited by `com.example.service`, `com.example.repository`, and any other child logger.
+</Tip>
+
+## What you built
+
+<Steps>
+  <Step title="Added the dependency">
+    Declared `logback-classic` in Maven or Gradle. It pulled in `logback-core` and `slf4j-api` automatically.
+  </Step>
+  <Step title="Obtained a logger">
+    Called `LoggerFactory.getLogger(...)` — the only SLF4J method needed. No Logback-specific imports in application code.
+  </Step>
+  <Step title="Created logback.xml">
+    Placed a configuration file on the classpath with a `ConsoleAppender`, a `PatternLayoutEncoder`, and a root logger level.
+  </Step>
+  <Step title="Configured log levels">
+    Used a named `<logger>` element to assign a different level to a specific package, independently of the root.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Architecture" icon="sitemap" href="/architecture">
+    Understand the logger hierarchy, level inheritance, and the full logging pipeline.
+  </Card>
+  <Card title="Appenders" icon="database" href="/appenders/overview">
+    Write to files, rolling files, syslog, email, and more.
+  </Card>
+  <Card title="Encoders and layouts" icon="file-code" href="/layouts/pattern-layout">
+    Customize log format with pattern syntax or output structured JSON.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/configuration/overview">
+    Variables, conditionals, includes, and automatic reload on change.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

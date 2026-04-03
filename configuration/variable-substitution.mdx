@@ -1,0 +1,244 @@
+---
+title: "Variable substitution"
+description: "Use properties, system variables, environment variables, and timestamps to make your Logback configuration file dynamic."
+---
+
+Logback supports variable substitution throughout XML configuration files. Any value enclosed in `${...}` is replaced at configuration time with the corresponding property value.
+
+## Defining variables with `<property>`
+
+Use `<property>` to define a variable inline in the configuration file:
+
+```xml variableSubstitution1.xml
+<configuration>
+
+  <property name="USER_HOME" value="/home/sebastien" />
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${USER_HOME}/myApp.log</file>
+    <encoder>
+      <pattern>%kvp %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+`${USER_HOME}` is replaced with `/home/sebastien` when the configuration is loaded.
+
+### Variable scope
+
+The `scope` attribute controls where a property is visible:
+
+| Scope | Description |
+| ----- | ----------- |
+| `local` (default) | Available only within the current configuration file. |
+| `context` | Stored on the `LoggerContext` and available to all configuration files loaded in that context, including included files. |
+| `system` | Written to Java system properties, making them visible to the JVM and any code that reads `System.getProperty`. |
+
+```xml contextScopedVariable.xml
+<configuration>
+
+  <property scope="context" name="nodeId" value="firstNode"/>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>/opt/${nodeId}/myApp.log</file>
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE"/>
+  </root>
+</configuration>
+```
+
+## System property substitution
+
+Pass a value at JVM startup and reference it in the configuration file without defining it inline:
+
+```bash
+java -DUSER_HOME=/home/sebastien com.example.Main
+```
+
+```xml variableSubstitution2.xml
+<configuration>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${USER_HOME}/myApp.log</file>
+    <encoder>
+      <pattern>%kvp %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+Logback looks up `USER_HOME` in local properties first, then in Java system properties, and finally in OS environment variables.
+
+## Environment variable substitution
+
+Environment variables are resolved by the same lookup chain. If `LOG_DIR` is set in the shell environment, you can reference it directly:
+
+```xml
+<configuration>
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${LOG_DIR}/myApp.log</file>
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+No additional declaration is required. If the variable is not defined anywhere, Logback substitutes an empty string.
+
+## Default values
+
+Use the `:-` operator to provide a fallback value when a variable is not defined:
+
+```xml
+<file>${LOG_DIR:-/tmp}/myApp.log</file>
+```
+
+If `LOG_DIR` is not set in local properties, system properties, or the environment, `/tmp` is used instead.
+
+<Tip>
+  Default values can themselves reference other variables: `${LOG_DIR:-${java.io.tmpdir}}`.
+</Tip>
+
+## Loading variables from a properties file
+
+### `<property file="...">`
+
+Load all properties from an external `.properties` file on the filesystem:
+
+```xml variableSubstitution3.xml
+<configuration>
+
+  <property file="src/main/java/chapters/configuration/variables1.properties" />
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${USER_HOME}/myApp.log</file>
+    <encoder>
+      <pattern>%kvp %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+The `variables1.properties` file referenced above contains:
+
+```properties variables1.properties
+USER_HOME=/home/sebastien
+```
+
+### `<property resource="...">`
+
+Load properties from a classpath resource (a file packaged inside the JAR or on the classpath):
+
+```xml
+<configuration>
+  <property resource="application.properties" />
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${LOG_DIR}/myApp.log</file>
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+### Variable nesting in properties files
+
+Properties files can reference other properties defined in the same file. Logback resolves them recursively:
+
+```properties variables2.properties
+USER_HOME=/home/sebastien
+fileName=myApp.log
+destination=${USER_HOME}/${fileName}
+```
+
+```xml variableSubstitution4.xml
+<configuration>
+
+  <property file="src/main/java/chapters/configuration/variables2.properties" />
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${destination}/myApp.log</file>
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+`${destination}` expands to `/home/sebastien/myApp.log`.
+
+## Timestamp property
+
+The `<timestamp>` element creates a property whose value is the current date and time, formatted according to `datePattern`. The timestamp is captured once when the configuration loads, so it stays constant for the lifetime of the application.
+
+```xml logback-timestamp.xml
+<configuration>
+
+  <!-- Insert the current time formatted as "yyyyMMdd'T'HHmmss" under
+       the key "bySecond" into the logger context. This value will be
+       available to all subsequent configuration elements. -->
+  <timestamp key="bySecond" datePattern="yyyyMMdd'T'HHmmss"/>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <!-- use the previously created timestamp to create a uniquely
+         named log file -->
+    <file>log-${bySecond}.txt</file>
+    <encoder>
+      <pattern>%logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+This produces a log file named something like `log-20231015T143022.txt`. Each application startup creates a new file with a unique name.
+
+<Note>
+  `datePattern` follows the syntax of `java.text.SimpleDateFormat`. Single-quoted characters are treated as literals, which is why `'T'` appears in the example.
+</Note>
+
+## Substitution lookup order
+
+When Logback encounters `${varName}`, it resolves the value by searching in this order:
+
+1. Local properties (defined with `<property>` in the current file)
+2. Context properties (defined with `scope="context"`)
+3. Java system properties (`-DvarName=value` on the command line)
+4. OS environment variables
+
+The first match wins. If no value is found and no default is specified, the variable expands to an empty string.

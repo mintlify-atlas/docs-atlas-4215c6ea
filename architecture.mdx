@@ -1,0 +1,283 @@
+---
+title: "Architecture"
+description: "How Logback's modules, logger hierarchy, logging pipeline, and configuration system fit together."
+---
+
+Understanding Logback's internals helps you configure it correctly and debug problems quickly. This page explains the three modules, the logger hierarchy, how levels are inherited, how a log event flows from your code to its destination, and how configuration is loaded.
+
+## The three modules
+
+Logback is split into three Maven artifacts with a clean layering:
+
+<CardGroup cols={3}>
+  <Card title="logback-core" icon="cube">
+    The foundation. Defines the core abstractions — `Appender`, `Layout`, `Encoder`, `Filter`, `Context` — and the Joran XML configuration engine. Contains no knowledge of SLF4J or classic logging concepts. Used by both `logback-classic` and `logback-access`.
+  </Card>
+  <Card title="logback-classic" icon="graduation-cap">
+    The SLF4J backend. Implements `ILoggerFactory` and `org.slf4j.Logger`, owns the `Logger` and `Level` classes, and defines `ILoggingEvent` as the data carrier. This is the artifact applications depend on.
+  </Card>
+  <Card title="logback-access" icon="globe">
+    The HTTP access logging module. Integrates with Jetty and Tomcat to capture HTTP request/response data, completely independently of `logback-classic`. Ships in its own release cycle.
+  </Card>
+</CardGroup>
+
+### Dependency graph
+
+```
+Your application
+    └── slf4j-api          (logging API)
+    └── logback-classic    (SLF4J implementation)
+            └── logback-core   (foundation)
+```
+
+Adding `logback-classic` to your build is sufficient. Maven and Gradle resolve `logback-core` and `slf4j-api` transitively.
+
+## Logger hierarchy
+
+Every logger in Logback has a name that maps to a dot-separated namespace — matching the Java package hierarchy by convention.
+
+The **root logger** sits at the top of the hierarchy. Every named logger has the root logger as an ancestor. You access it in configuration via the `<root>` element, and in code via `LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)`.
+
+Named loggers form a parent-child relationship based on their names. A logger named `com.example.service` is a child of `com.example`, which is a child of `com`, which is a child of the root logger.
+
+```
+root
+ └── com
+      └── com.example
+               └── com.example.service
+               └── com.example.repository
+```
+
+`LoggerContext` is the central registry that owns and caches all `Logger` instances:
+
+```java
+// LoggerContext implements ILoggerFactory and acts as the manufacturing
+// source of Logger instances.
+public class LoggerContext extends ContextBase implements ILoggerFactory, LifeCycle {
+    private Map<String, Logger> loggerCache;
+    final Logger root;
+    // ...
+}
+```
+
+When you call `LoggerFactory.getLogger("com.example.service")`, SLF4J delegates to Logback's `LoggerContext`, which looks up or creates the logger in its cache and ensures the parent reference is correctly established.
+
+## Level inheritance
+
+`Logger` instances can be assigned one of five levels:
+
+| Level   | Numeric value | Use                                                          |
+|---------|---------------|--------------------------------------------------------------|
+| `TRACE` | 5000          | Very fine-grained informational events                       |
+| `DEBUG` | 10000         | Informational events of lower importance                     |
+| `INFO`  | 20000         | High-level progress of the application                       |
+| `WARN`  | 30000         | Potentially harmful situations                               |
+| `ERROR` | 40000         | Error events; may or may not be fatal                        |
+
+`OFF` and `ALL` are also defined for configuration use, but are never passed as arguments to logging methods.
+
+If a logger has no level assigned, it **inherits** the effective level from its nearest ancestor that has an assigned level. This means you only need to configure levels on the root logger (or a few key packages), and the rest of the hierarchy inherits automatically.
+
+```xml
+<configuration>
+  <!-- Root is the ultimate ancestor. Its level is the fallback for all loggers. -->
+  <root level="WARN">
+    <appender-ref ref="STDOUT" />
+  </root>
+
+  <!-- This logger and all its children use DEBUG instead of inheriting WARN. -->
+  <logger name="com.example" level="DEBUG" />
+</configuration>
+```
+
+The `Logger` class stores both the assigned level (`level` field, may be `null`) and the computed effective level (`effectiveLevelInt`). The effective level is what the logging methods check:
+
+```java
+// From Logger.java
+// The assigned levelInt of this logger. Can be null.
+private Level level;
+
+// The effective levelInt is the assigned levelInt and if null, a levelInt is
+// inherited from a parent.
+private int effectiveLevelInt;
+```
+
+## The logging pipeline
+
+When your code calls `logger.debug("Hello world.")`, the event travels through the following pipeline:
+
+<Steps>
+  <Step title="Level check">
+    The `Logger` compares the request level against its effective level. If the request level is lower, the method returns immediately with no object creation. This is the primary performance gate.
+  </Step>
+  <Step title="ILoggingEvent created">
+    A `LoggingEvent` (which implements `ILoggingEvent`) is instantiated. It captures the logger name, level, formatted message, thread name, timestamp, MDC snapshot, marker list, key-value pairs, and optional throwable.
+  </Step>
+  <Step title="TurboFilter chain">
+    `LoggerContext` evaluates any configured `TurboFilter` instances. TurboFilters run before appenders and can short-circuit the pipeline with `ACCEPT` (always log) or `DENY` (never log), regardless of level. `DuplicateMessageFilter` and `MDCFilter` are examples.
+  </Step>
+  <Step title="Logger filter chain">
+    Each `Logger` in the ancestry chain evaluates its own `Filter` list. Filters inspect the `ILoggingEvent` and return `ACCEPT`, `NEUTRAL`, or `DENY`.
+  </Step>
+  <Step title="Appender dispatch">
+    Each appender attached to the logger (and, if additivity is enabled, to its ancestors) calls `doAppend(event)`. Appenders are thread-safe components responsible for writing the event to a destination.
+  </Step>
+  <Step title="Appender filter chain">
+    Each appender evaluates its own `Filter` list on the event. This allows per-destination filtering — for example, sending only `ERROR` events to an SMTP appender while a `ConsoleAppender` sees everything.
+  </Step>
+  <Step title="Encoder formats the event">
+    The appender's `Encoder` converts the `ILoggingEvent` into bytes. `PatternLayoutEncoder` applies a pattern string; `JsonEncoder` produces structured JSON. The bytes are written to the output stream.
+  </Step>
+</Steps>
+
+### Pipeline diagram
+
+```
+logger.debug("Hello world.")
+        │
+        ▼
+  Level check  ──── below effective level? ──▶ return (no-op)
+        │
+        ▼
+  LoggingEvent created (ILoggingEvent)
+        │
+        ▼
+  TurboFilter chain  ──── DENY? ──▶ return
+        │
+        ▼
+  Logger filter chain  ──── DENY? ──▶ return
+        │
+        ▼
+  For each Appender (this logger + ancestors if additive):
+        │
+        ├── Appender filter chain  ──── DENY? ──▶ skip appender
+        │
+        └── Encoder.encode(event) ──▶ write bytes to output
+```
+
+### Appender additivity
+
+By default, loggers are **additive**: a log event is dispatched to the appenders on the originating logger *and* all appenders on its ancestors, up to the root. Setting `additivity="false"` on a logger stops the event from propagating further up the hierarchy.
+
+```xml
+<!-- Events from this logger go only to FILE, not to ROOT's appenders -->
+<logger name="com.example.noisy" level="ERROR" additivity="false">
+  <appender-ref ref="FILE" />
+</logger>
+```
+
+## ILoggingEvent — the data carrier
+
+`ILoggingEvent` is the central interface in `logback-classic`. Every component in the pipeline — filters, appenders, encoders — operates on it.
+
+```java
+// From ILoggingEvent.java:
+// "The central interface in logback-classic. In a nutshell, logback-classic is
+//  nothing more than a processing chain built around this interface."
+public interface ILoggingEvent extends DeferredProcessingAware {
+
+    String getThreadName();
+    Level getLevel();
+    String getMessage();
+    Object[] getArgumentArray();
+    String getFormattedMessage();
+    String getLoggerName();
+    LoggerContextVO getLoggerContextVO();
+    IThrowableProxy getThrowableProxy();
+    StackTraceElement[] getCallerData();
+    List<Marker> getMarkerList();
+    Map<String, String> getMDCPropertyMap();
+    long getTimeStamp();
+    int getNanoseconds();
+    Instant getInstant();
+    long getSequenceNumber();
+    List<KeyValuePair> getKeyValuePairs();
+    void prepareForDeferredProcessing();
+}
+```
+
+`prepareForDeferredProcessing()` snapshots any data that would be inaccessible after the calling thread moves on — particularly the MDC map and caller data. This is called automatically when events are handed off to async appenders.
+
+## LoggerContext — the central registry
+
+`LoggerContext` glues all `logback-classic` components together:
+
+- It is the `ILoggerFactory` that SLF4J binds to at startup.
+- It owns the `Logger` cache (`ConcurrentHashMap<String, Logger>`).
+- It holds the root logger.
+- It manages the `TurboFilter` list.
+- It is the `Context` passed to every appender and encoder, giving them access to shared state and the status system.
+
+You can retrieve it at runtime to inspect or modify Logback's state:
+
+```java
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.core.util.StatusPrinter2;
+import org.slf4j.LoggerFactory;
+
+LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+new StatusPrinter2().print(lc);
+```
+
+`StatusPrinter2.print` writes Logback's internal status messages — warnings, errors, and which configuration file was used — to `System.out`. This is the first tool to reach for when diagnosing configuration problems.
+
+## Joran configuration system
+
+Logback uses **Joran**, an XML configuration engine, to parse `logback.xml`. Joran is built on a rule-store: each XML element selector is mapped to an action that constructs and wires the corresponding Java object.
+
+`JoranConfigurator` is the entry point for `logback-classic`. It registers all element-to-action mappings and then drives the parse:
+
+```java
+// From JoranConfigurator.java
+public class JoranConfigurator extends JoranConfiguratorBase<ILoggingEvent> {
+
+    @Override
+    public void addElementSelectorAndActionAssociations(RuleStore rs) {
+        super.addElementSelectorAndActionAssociations(rs);
+
+        rs.addRule(new ElementSelector("configuration"), () -> new ConfigurationAction());
+        rs.addRule(new ElementSelector("configuration/logger"), () -> new LoggerAction());
+        rs.addRule(new ElementSelector("configuration/root"), () -> new RootLoggerAction());
+        rs.addRule(new ElementSelector("configuration/root/appender-ref"), () -> new AppenderRefAction());
+        rs.addRule(new ElementSelector("configuration/include"), () -> new IncludeAction());
+        // ...
+    }
+}
+```
+
+Joran supports:
+
+- **Variable substitution** — `${ENV_VAR}` and `${property}` in any attribute value
+- **Conditional configuration** — `<if>`, `<then>`, `<else>` blocks (requires Janino on the classpath)
+- **File inclusion** — `<include file="..." />` and `<include resource="..." />`
+- **Automatic reload** — `<configuration scan="true" scanPeriod="30 seconds">` polls the file for changes and reconfigures without restarting the JVM
+
+### Configuration file lookup order
+
+When your application starts, Logback searches the classpath in this order:
+
+1. `logback-test.xml` — intended for test configurations
+2. `logback.xml` — the standard production configuration
+
+If neither file is found, Logback falls back to `BasicConfigurator`, which adds a `ConsoleAppender` to the root logger at `DEBUG` level and prints a warning to `System.out`.
+
+<Warning>
+The fallback `BasicConfigurator` is a safety net, not a production default. Always supply an explicit `logback.xml` to control levels, appenders, and output format.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    See the architecture in action with a working example from scratch.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/configuration/overview">
+    Variables, conditionals, includes, and automatic reload.
+  </Card>
+  <Card title="Appenders" icon="database" href="/appenders/overview">
+    ConsoleAppender, FileAppender, RollingFileAppender, AsyncAppender, and more.
+  </Card>
+  <Card title="Filters" icon="filter" href="/filters/overview">
+    LevelFilter, ThresholdFilter, TurboFilters, and writing custom filters.
+  </Card>
+</CardGroup>

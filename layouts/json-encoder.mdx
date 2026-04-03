@@ -1,0 +1,249 @@
+---
+title: 'JSON encoder'
+description: 'Produce structured JSON Lines output with JsonEncoder for ingestion by log aggregators like ELK, Splunk, and Datadog.'
+---
+
+`JsonEncoder` encodes each log event as a single-line JSON object (JSON Lines format). One JSON object is written per log event, followed by a newline, making the output trivially parseable by log shippers and aggregators without needing a multiline parser.
+
+Available since **logback 1.3.8 / 1.4.8**.
+
+## Configuration
+
+```xml
+<configuration>
+  <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="ch.qos.logback.classic.encoder.JsonEncoder" />
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="JSON" />
+  </root>
+</configuration>
+```
+
+## Example output
+
+A single `INFO` event with MDC and an attached exception produces:
+
+```json
+{
+  "sequenceNumber": 1,
+  "timestamp": 1743685381123,
+  "nanoseconds": 456789,
+  "level": "INFO",
+  "threadName": "main",
+  "loggerName": "com.example.OrderService",
+  "context": {
+    "name": "default",
+    "birthdate": 1743685380000,
+    "properties": {}
+  },
+  "mdc": { "requestId": "a3f2c1", "userId": "42" },
+  "message": "Order {} placed for user {}",
+  "arguments": ["ORD-9001", "42"],
+  "throwable": null
+}
+```
+
+<Note>
+  The output is emitted as a single line per event. The formatted example above is pretty-printed for readability only.
+</Note>
+
+## Output fields
+
+The following table lists every field `JsonEncoder` can emit, the JSON key it uses, and the default state.
+
+| JSON key | Default | Description |
+|---|---|---|
+| `sequenceNumber` | enabled | Monotonically increasing per-event counter within the JVM. |
+| `timestamp` | enabled | Unix epoch in **milliseconds** (`event.getTimeStamp()`). |
+| `nanoseconds` | enabled | Nanosecond component of the event time (`event.getNanoseconds()`). |
+| `level` | enabled | Log level string: `TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR`. |
+| `threadName` | enabled | Name of the thread that logged the event. |
+| `loggerName` | enabled | Fully-qualified logger name. |
+| `context` | enabled | Logger context object: `name`, `birthdate` (ms epoch), and `properties` map. |
+| `markers` | enabled | Array of marker names attached to the event (omitted when empty). |
+| `mdc` | enabled | MDC property map as a JSON object (empty object `{}` when MDC is empty). |
+| `kvpList` | enabled | Array of `{"key": ..., "value": ...}` objects from the SLF4J fluent API. |
+| `message` | enabled | The raw log message template (before argument substitution). |
+| `formattedMessage` | **disabled** | The message after argument substitution. Enable when consumers need the final string directly. |
+| `arguments` | enabled | Array of argument values passed to the logging call (omitted when null). |
+| `throwable` | enabled | Structured exception object (see [Throwable structure](#throwable-structure) below), or `null` when absent. |
+
+### Throwable structure
+
+When a throwable is present, the `throwable` field is a nested object:
+
+```json
+"throwable": {
+  "className": "java.lang.IllegalStateException",
+  "message": "Order not found",
+  "stepArray": [
+    { "className": "com.example.OrderService", "methodName": "findOrder", "fileName": "OrderService.java", "lineNumber": 42 }
+  ],
+  "commonFramesCount": 3,
+  "cause": {
+    "className": "java.sql.SQLException",
+    "message": "No rows returned",
+    "stepArray": [ ... ]
+  },
+  "suppressed": []
+}
+```
+
+Cyclic exception chains are detected: a `"cyclic": "true"` field is added to the offending throwable object instead of recursing infinitely.
+
+## Encoder properties
+
+All properties are optional. Set them as child elements of `<encoder>`.
+
+<ParamField path="withSequenceNumber" type="boolean" default="true">
+  Include the `sequenceNumber` field.
+</ParamField>
+
+<ParamField path="withTimestamp" type="boolean" default="true">
+  Include the `timestamp` field (millisecond epoch).
+</ParamField>
+
+<ParamField path="withNanoseconds" type="boolean" default="true">
+  Include the `nanoseconds` field alongside the millisecond timestamp.
+</ParamField>
+
+<ParamField path="withLevel" type="boolean" default="true">
+  Include the `level` field.
+</ParamField>
+
+<ParamField path="withThreadName" type="boolean" default="true">
+  Include the `threadName` field.
+</ParamField>
+
+<ParamField path="withLoggerName" type="boolean" default="true">
+  Include the `loggerName` field.
+</ParamField>
+
+<ParamField path="withContext" type="boolean" default="true">
+  Include the `context` object containing logger context metadata.
+</ParamField>
+
+<ParamField path="withMarkers" type="boolean" default="true">
+  Include the `markers` array (omitted automatically when the list is null).
+</ParamField>
+
+<ParamField path="withMDC" type="boolean" default="true">
+  Include the `mdc` object.
+</ParamField>
+
+<ParamField path="withKVPList" type="boolean" default="true">
+  Include the `kvpList` array of key-value pairs from the SLF4J fluent API.
+</ParamField>
+
+<ParamField path="withMessage" type="boolean" default="true">
+  Include the raw `message` field.
+</ParamField>
+
+<ParamField path="withFormattedMessage" type="boolean" default="false">
+  Include the `formattedMessage` field (message after argument substitution). Off by default to avoid duplicating data.
+</ParamField>
+
+<ParamField path="withArguments" type="boolean" default="true">
+  Include the `arguments` array (omitted automatically when null).
+</ParamField>
+
+<ParamField path="withThrowable" type="boolean" default="true">
+  Include the structured `throwable` field.
+</ParamField>
+
+## Minimal configuration example
+
+Strip fields not needed by your aggregator to reduce payload size:
+
+```xml
+<appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+  <encoder class="ch.qos.logback.classic.encoder.JsonEncoder">
+    <withSequenceNumber>false</withSequenceNumber>
+    <withNanoseconds>false</withNanoseconds>
+    <withContext>false</withContext>
+    <withArguments>false</withArguments>
+  </encoder>
+</appender>
+```
+
+This produces output similar to:
+
+```json
+{"timestamp":1743685381123,"level":"INFO","threadName":"main","loggerName":"com.example.App","mdc":{},"message":"Started"}
+```
+
+## Integration with log aggregators
+
+<Tabs>
+  <Tab title="ELK Stack">
+    Point **Filebeat** at your log file. Because each line is a valid JSON object, use the `json` input codec and set `keys_under_root: true` to promote fields to the top level.
+
+    ```yaml
+    # filebeat.yml
+    filebeat.inputs:
+      - type: log
+        paths:
+          - /var/log/myapp/*.log
+        json.keys_under_root: true
+        json.add_error_key: true
+
+    output.logstash:
+      hosts: ["logstash:5044"]
+    ```
+
+    In **Kibana**, the `timestamp`, `level`, `loggerName`, and `message` fields are immediately available for filtering and dashboarding without a Logstash grok pattern.
+  </Tab>
+  <Tab title="Splunk">
+    Configure the **Splunk Universal Forwarder** or **HEC** with `_json` as the source type. The `timestamp` field (millisecond epoch) can be used as the event time by setting:
+
+    ```
+    TIME_FORMAT = %s%3N
+    TIME_PREFIX = "timestamp":
+    ```
+
+    in your `props.conf`, or let Splunk auto-detect JSON timestamps.
+  </Tab>
+  <Tab title="Datadog">
+    Use the **Datadog Agent log collection** with the `json` log processing rule. Map logback's JSON keys to Datadog's reserved attributes:
+
+    | Logback field | Datadog attribute |
+    |---|---|
+    | `message` | `message` |
+    | `level` | `status` |
+    | `loggerName` | `logger.name` |
+    | `threadName` | `logger.thread_name` |
+
+    Configure in `datadog.yaml`:
+    ```yaml
+    logs:
+      - type: file
+        path: /var/log/myapp/*.log
+        service: my-service
+        source: java
+    ```
+  </Tab>
+</Tabs>
+
+## Extending JsonEncoder
+
+`JsonEncoder` is designed for subclassing. Override `appendCustomFields` to inject additional top-level fields into every JSON object:
+
+```java
+public class CorrelationJsonEncoder extends JsonEncoder {
+
+    @Override
+    protected void appendCustomFields(StringBuilder sb, ILoggingEvent event) {
+        // VALUE_SEPARATOR is a comma; prepend it before your fields
+        sb.append(VALUE_SEPARATOR);
+        appenderMember(sb, "env", System.getProperty("app.env", "unknown"));
+    }
+}
+```
+
+You can also override `appendThrowableProxy`, `appendMarkers`, or `appendLoggerContext` to change how specific sections are rendered.
+
+<Tip>
+  If you need pattern-based text output alongside JSON (for example, a human-readable console and a machine-readable file), configure two appenders: one with `JsonEncoder` and one with [`PatternLayoutEncoder`](/layouts/pattern-layout).
+</Tip>

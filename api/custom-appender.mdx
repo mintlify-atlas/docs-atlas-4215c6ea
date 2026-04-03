@@ -1,0 +1,310 @@
+---
+title: "Custom appender"
+description: "Build a custom appender by extending AppenderBase or UnsynchronizedAppenderBase and implementing a single method."
+---
+
+An appender receives a logging event and writes it somewhere — a file, a database, an HTTP endpoint, or anywhere else. Logback ships with many built-in appenders, but you can build your own by extending one of two base classes.
+
+## Choosing a base class
+
+<CardGroup cols={2}>
+  <Card title="AppenderBase" icon="lock">
+    Synchronizes the entire `doAppend` call. Safe to use from multiple threads without any additional locking in your `append` implementation.
+  </Card>
+  <Card title="UnsynchronizedAppenderBase" icon="bolt">
+    No outer synchronization. Your `append` implementation is responsible for its own thread safety. Prefer this when your destination already handles concurrency (e.g., a thread-safe queue or a non-blocking I/O library).
+  </Card>
+</CardGroup>
+
+Both classes live in `ch.qos.logback.core` and extend `ContextAwareBase`, which gives you `addError()`, `addWarn()`, and `addInfo()` for status reporting.
+
+## Implementing a custom appender
+
+<Steps>
+  <Step title="Extend the base class">
+    Declare your class and supply the event type as the generic parameter. For logback-classic, the event type is `ILoggingEvent`.
+
+    ```java
+    import ch.qos.logback.classic.spi.ILoggingEvent;
+    import ch.qos.logback.core.AppenderBase;
+
+    public class MyAppender extends AppenderBase<ILoggingEvent> {
+
+        @Override
+        protected void append(ILoggingEvent event) {
+            // your output logic here
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Override start() to validate configuration">
+    `start()` is called by the framework after all properties have been set from XML. Validate required configuration here and call `super.start()` only when everything is valid. If you return without calling `super.start()`, the `started` flag stays `false` and `doAppend` will drop all events with a warning.
+
+    ```java
+    @Override
+    public void start() {
+        if (this.encoder == null) {
+            addError("No encoder set for appender named [" + name + "].");
+            return;  // do NOT call super.start()
+        }
+        encoder.start();
+        super.start();  // sets started = true
+    }
+    ```
+  </Step>
+
+  <Step title="Override stop() to release resources">
+    `stop()` is called on shutdown. Release file handles, network connections, or any other resources you opened in `start()`.
+
+    ```java
+    @Override
+    public void stop() {
+        encoder.stop();
+        super.stop();  // sets started = false
+    }
+    ```
+  </Step>
+
+  <Step title="Implement append()">
+    `append(E event)` is the only abstract method you must implement. It is called once per accepted event, after guard checks and filter chain evaluation have already passed.
+
+    ```java
+    @Override
+    protected void append(ILoggingEvent event) {
+        byte[] bytes = encoder.encode(event);
+        // write bytes to your destination
+    }
+    ```
+
+    <Warning>
+      Do not call `doAppend` from within `append`. Both `AppenderBase` and `UnsynchronizedAppenderBase` include a re-entry guard that prevents infinite loops, but relying on it is a code smell.
+    </Warning>
+  </Step>
+</Steps>
+
+## The append() method
+
+<ParamField path="eventObject" type="E">
+  The logging event to process. For logback-classic this is `ILoggingEvent`, which gives you access to the formatted message, logger name, level, thread name, MDC map, markers, and the `IThrowableProxy` for exceptions.
+</ParamField>
+
+`append` is called only when:
+
+1. The appender has been started (`started == true`).
+2. The filter chain does **not** return `FilterReply.DENY`.
+
+Any unchecked exception thrown from `append` is caught by the base class and reported via `addError`. The appender stays started and continues processing subsequent events.
+
+## Using an encoder
+
+The idiomatic way to format an event into bytes is via an `Encoder<ILoggingEvent>`:
+
+```java
+import ch.qos.logback.core.encoder.Encoder;
+
+public class MyAppender extends AppenderBase<ILoggingEvent> {
+    private Encoder<ILoggingEvent> encoder;
+
+    public void setEncoder(Encoder<ILoggingEvent> encoder) {
+        this.encoder = encoder;
+    }
+
+    public Encoder<ILoggingEvent> getEncoder() {
+        return encoder;
+    }
+
+    @Override
+    public void start() {
+        if (encoder == null) {
+            addError("No encoder set for appender named [" + name + "].");
+            return;
+        }
+        encoder.setContext(context);
+        encoder.start();
+        super.start();
+    }
+
+    @Override
+    protected void append(ILoggingEvent event) {
+        byte[] bytes = encoder.encode(event);
+        // write bytes to destination
+    }
+}
+```
+
+Configure the encoder in XML just as you would for a built-in appender:
+
+```xml
+<appender name="MY" class="com.example.MyAppender">
+    <encoder class="ch.qos.logback.classic.encoder.PatternLayoutEncoder">
+        <pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+</appender>
+```
+
+## Error reporting
+
+`ContextAwareBase` provides three methods for writing to logback's internal status system:
+
+| Method | When to use |
+|--------|-------------|
+| `addError(String msg)` | Configuration or runtime error that prevents normal operation |
+| `addWarn(String msg)` | Unexpected condition that does not stop the appender |
+| `addInfo(String msg)` | Informational message, e.g. when starting or stopping |
+
+All three have overloads that accept a `Throwable` as a second argument.
+
+## Complete example: CountingConsoleAppender
+
+The following is the real `CountingConsoleAppender` from the logback source tree. It extends `AppenderBase<ILoggingEvent>` and stops emitting events once a configurable limit is reached:
+
+```java
+package chapters.appenders;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.Layout;
+
+public class CountingConsoleAppender extends AppenderBase<ILoggingEvent> {
+    static int DEFAULT_LIMIT = 10;
+    int counter = 0;
+    int limit = DEFAULT_LIMIT;
+
+    Layout<ILoggingEvent> layout;
+
+    public void setLimit(int limit) {
+        this.limit = limit;
+    }
+
+    public int getLimit() {
+        return limit;
+    }
+
+    @Override
+    public void start() {
+        if (this.layout == null) {
+            addError("No layout set for the appender named [" + name + "].");
+            return;
+        }
+
+        String header = layout.getFileHeader();
+        System.out.print(header);
+        super.start();
+    }
+
+    public void append(ILoggingEvent event) {
+        if (counter >= limit) {
+            return;
+        }
+        // output the events as formatted by patternLayout
+        String eventStr = this.layout.doLayout(event);
+
+        System.out.print(eventStr);
+
+        // prepare for next event
+        counter++;
+    }
+
+    public Layout<ILoggingEvent> getLayout() {
+        return layout;
+    }
+
+    public void setLayout(Layout<ILoggingEvent> layout) {
+        this.layout = layout;
+    }
+}
+```
+
+Configure it in `logback.xml` using the fully-qualified class name:
+
+```xml
+<configuration>
+  <appender name="COUNTING" class="chapters.appenders.CountingConsoleAppender">
+    <limit>20</limit>
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
+    </layout>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="COUNTING" />
+  </root>
+</configuration>
+```
+
+Logback maps each XML child element to a setter on your class using JavaBean conventions. The `<limit>` element calls `setLimit(int)`, and `<layout>` calls `setLayout(Layout<ILoggingEvent>)`.
+
+## Common patterns
+
+<AccordionGroup>
+  <Accordion title="Buffering and batching">
+    Buffer events in a `List` or `BlockingQueue` inside `append`, then flush when the buffer reaches a threshold or a background thread drains it. Use `UnsynchronizedAppenderBase` and synchronize only the buffer access.
+
+    ```java
+    private final List<ILoggingEvent> buffer = new ArrayList<>();
+    private final int batchSize = 100;
+
+    @Override
+    protected void append(ILoggingEvent event) {
+        synchronized (buffer) {
+            buffer.add(event);
+            if (buffer.size() >= batchSize) {
+                flush();
+            }
+        }
+    }
+
+    private void flush() {
+        // send buffer contents, then clear
+        buffer.clear();
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="HTTP POST">
+    Serialize each event (e.g., to JSON via an encoder) and POST it to a remote endpoint. Use a non-blocking HTTP client and `UnsynchronizedAppenderBase` to avoid blocking the logging thread.
+
+    ```java
+    @Override
+    protected void append(ILoggingEvent event) {
+        byte[] payload = encoder.encode(event);
+        httpClient.postAsync(endpoint, payload)
+                  .exceptionally(ex -> {
+                      addWarn("Failed to send log event", ex);
+                      return null;
+                  });
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="Database insertion">
+    Open a `DataSource` in `start()`, close it in `stop()`, and insert a row per event in `append`. Batch inserts if throughput is a concern.
+
+    ```java
+    private DataSource dataSource;
+
+    @Override
+    public void start() {
+        if (dataSource == null) {
+            addError("No dataSource configured for appender [" + name + "].");
+            return;
+        }
+        super.start();
+    }
+
+    @Override
+    protected void append(ILoggingEvent event) {
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(INSERT_SQL)) {
+            ps.setString(1, event.getFormattedMessage());
+            ps.setString(2, event.getLevel().toString());
+            ps.setLong(3, event.getTimeStamp());
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            addError("Failed to insert log event", e);
+        }
+    }
+    ```
+  </Accordion>
+</AccordionGroup>

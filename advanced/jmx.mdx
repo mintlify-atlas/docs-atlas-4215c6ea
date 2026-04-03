@@ -1,0 +1,150 @@
+---
+title: "Status management and diagnostics"
+description: "Monitor Logback's internal status messages via StatusManager, StatusListeners, and the ViewStatusMessagesServlet for web applications."
+---
+
+Logback maintains an internal event bus called the `StatusManager` that records every event that occurs inside the framework — configuration errors, file-not-found warnings, appender start failures, and successful configuration messages. Understanding how to read and listen to these status messages is the primary tool for diagnosing logging problems.
+
+## StatusManager: Logback's internal event bus
+
+Every `LoggerContext` maintains a `StatusManager` that records internal events — configuration errors, file-not-found warnings, appender start failures, and so on. The interface is:
+
+```java
+public interface StatusManager {
+    void add(Status status);
+    List<Status> getCopyOfStatusList();
+    int getCount();
+    boolean add(StatusListener listener);
+    void remove(StatusListener listener);
+    void clear();
+    List<StatusListener> getCopyOfStatusListenerList();
+}
+```
+
+You can access the `StatusManager` programmatically:
+
+```java
+LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+StatusManager statusManager = lc.getStatusManager();
+
+for (Status status : statusManager.getCopyOfStatusList()) {
+    System.out.println(status);
+}
+```
+
+<Info>
+`getCopyOfStatusList()` returns a snapshot — the list returned is independent of the live list inside `StatusManager`, so iterating it is always safe.
+</Info>
+
+## Status listeners
+
+Rather than polling the `StatusManager`, you can register a `StatusListener` to receive status events as they happen.
+
+### `OnConsoleStatusListener`
+
+Prints every new status message to `System.out`. Useful during development or when diagnosing why logging isn't working.
+
+```xml
+<configuration>
+
+  <statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener"/>
+
+  <!-- rest of your configuration -->
+
+</configuration>
+```
+
+You can also set it up programmatically:
+
+```java
+LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+OnConsoleStatusListener listener = new OnConsoleStatusListener();
+listener.setContext(lc);
+listener.start();
+lc.getStatusManager().add(listener);
+```
+
+### `OnFileStatusListener`
+
+Appends status messages to a file. If no filename is configured, it defaults to `status.txt` in the working directory.
+
+```xml
+<configuration>
+
+  <statusListener class="ch.qos.logback.core.status.OnFileStatusListener">
+    <filename>logs/logback-status.log</filename>
+  </statusListener>
+
+  <!-- rest of your configuration -->
+
+</configuration>
+```
+
+<Tip>
+Use `OnFileStatusListener` in production where you cannot attach a JMX client but still want a record of configuration events and errors.
+</Tip>
+
+Both listeners extend `OnPrintStreamStatusListenerBase`, which also supports a `retrospective` property (default 300 ms). When a listener starts, it replays any status messages that were emitted within the last `retrospective` milliseconds — so you don't miss events that occurred during startup before the listener was attached.
+
+## `ViewStatusMessagesServlet` for web applications
+
+In servlet-based web applications, Logback provides `ViewStatusMessagesServlet` to expose the `StatusManager` contents as an HTML page.
+
+```java
+public class ViewStatusMessagesServlet extends ViewStatusMessagesServletBase {
+
+    @Override
+    protected StatusManager getStatusManager(HttpServletRequest req,
+                                             HttpServletResponse resp) {
+        LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+        return lc.getStatusManager();
+    }
+
+    @Override
+    protected String getPageTitle(HttpServletRequest req,
+                                  HttpServletResponse resp) {
+        LoggerContext lc = (LoggerContext) LoggerFactory.getILoggerFactory();
+        return "<h2>Status messages for LoggerContext named ["
+               + lc.getName() + "]</h2>\r\n";
+    }
+}
+```
+
+Register it in `web.xml`:
+
+```xml
+<servlet>
+  <servlet-name>ViewStatusMessages</servlet-name>
+  <servlet-class>ch.qos.logback.classic.ViewStatusMessagesServlet</servlet-class>
+</servlet>
+
+<servlet-mapping>
+  <servlet-name>ViewStatusMessages</servlet-name>
+  <url-pattern>/lbClassicStatus</url-pattern>
+</servlet-mapping>
+```
+
+Navigate to `/lbClassicStatus` in your application to see an HTML table of all status messages. The page includes a **Clear** button that calls `StatusManager.clear()` and records a new `InfoStatus` confirming the clear.
+
+<Warning>
+The status page is intended for operators and developers. Restrict access to it in production using a servlet security constraint or a reverse-proxy rule.
+</Warning>
+
+## Debugging configuration issues
+
+When Logback silently produces no output, the `StatusManager` is the first place to look.
+
+<Steps>
+  <Step title="Enable the console status listener">
+    Add `<statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener"/>` at the top of `logback.xml`. Logback will print all internal events to `System.out` during startup.
+  </Step>
+  <Step title="Check for ERROR or WARN entries">
+    Look for lines labelled `ERROR` or `WARN` in the status output. Common issues include file path typos, missing appender encoder, and class-not-found errors.
+  </Step>
+  <Step title="Inspect the StatusManager programmatically">
+    In a test or startup hook, call `lc.getStatusManager().getCopyOfStatusList()` and assert that no status has level `Status.ERROR`.
+  </Step>
+  <Step title="Use StatusPrinter2">
+    Call `StatusPrinter2.printInCaseOfErrorsOrWarnings(lc)` after configuring programmatically. It prints the status list only when at least one WARN or ERROR is present, keeping output clean in the happy path. (`StatusPrinter` still works but is deprecated in favor of `StatusPrinter2`.)
+  </Step>
+</Steps>

@@ -1,0 +1,407 @@
+---
+title: 'Logger'
+description: 'API reference for ch.qos.logback.classic.Logger — the primary logging interface in logback-classic.'
+---
+
+## Overview
+
+```java
+package ch.qos.logback.classic;
+
+public final class Logger
+    implements org.slf4j.Logger,
+               LocationAwareLogger,
+               LoggingEventAware,
+               AppenderAttachable<ILoggingEvent>,
+               Serializable
+```
+
+`Logger` is the central class in logback-classic. Each logger has a name (typically a fully qualified class name) and an effective level that controls which messages it emits. Loggers form a hierarchy rooted at `ROOT` and inherit levels from their ancestors when no explicit level is set.
+
+<Warning>
+  Do not instantiate `Logger` directly. The constructor is package-private. Always obtain instances through `LoggerFactory`.
+</Warning>
+
+## Obtaining a logger
+
+```java
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+Logger logger = LoggerFactory.getLogger(MyClass.class);
+// or by name
+Logger logger = LoggerFactory.getLogger("com.example.MyClass");
+```
+
+---
+
+## Identity
+
+### `getName()`
+
+```java
+public String getName()
+```
+
+Returns the fully qualified name of this logger.
+
+<ResponseField name="return" type="String">
+  The logger name, for example `"com.example.MyService"` or `"ROOT"`.
+</ResponseField>
+
+### `getLoggerContext()`
+
+```java
+public LoggerContext getLoggerContext()
+```
+
+Returns the `LoggerContext` that owns this logger.
+
+<ResponseField name="return" type="LoggerContext">
+  The owning logger context.
+</ResponseField>
+
+---
+
+## Level management
+
+### `getLevel()`
+
+```java
+public Level getLevel()
+```
+
+Returns the level explicitly assigned to this logger. Returns `null` if no level has been set and the effective level is inherited from an ancestor.
+
+<ResponseField name="return" type="Level">
+  The assigned level, or `null` if none is set.
+</ResponseField>
+
+### `getEffectiveLevel()`
+
+```java
+public Level getEffectiveLevel()
+```
+
+Returns the effective level of this logger. If no level is assigned on this logger, the effective level is inherited from the nearest ancestor with an assigned level. The root logger always has an assigned level.
+
+<ResponseField name="return" type="Level">
+  The effective level (never `null`).
+</ResponseField>
+
+### `setLevel(Level level)`
+
+```java
+public synchronized void setLevel(Level newLevel)
+```
+
+Assigns a level to this logger and propagates the change to all child loggers that do not have a level of their own. Pass `null` to unset the level and inherit from the parent.
+
+<ParamField path="newLevel" type="Level" required>
+  The level to assign. May be `null` for all loggers except the root logger. Passing `null` to the root logger throws `IllegalArgumentException`.
+</ParamField>
+
+---
+
+## Level guard methods
+
+Use these methods to avoid the cost of string formatting when a log level is disabled.
+
+### `isTraceEnabled()`
+
+```java
+public boolean isTraceEnabled()
+public boolean isTraceEnabled(Marker marker)
+```
+
+Returns `true` if TRACE-level logging is enabled, optionally accounting for turbo filter decisions triggered by the given marker.
+
+### `isDebugEnabled()`
+
+```java
+public boolean isDebugEnabled()
+public boolean isDebugEnabled(Marker marker)
+```
+
+Returns `true` if DEBUG-level logging is enabled.
+
+### `isInfoEnabled()`
+
+```java
+public boolean isInfoEnabled()
+public boolean isInfoEnabled(Marker marker)
+```
+
+Returns `true` if INFO-level logging is enabled.
+
+### `isWarnEnabled()`
+
+```java
+public boolean isWarnEnabled()
+public boolean isWarnEnabled(Marker marker)
+```
+
+Returns `true` if WARN-level logging is enabled.
+
+### `isErrorEnabled()`
+
+```java
+public boolean isErrorEnabled()
+public boolean isErrorEnabled(Marker marker)
+```
+
+Returns `true` if ERROR-level logging is enabled.
+
+### `isEnabledFor(Level level)`
+
+```java
+public boolean isEnabledFor(Level level)
+public boolean isEnabledFor(Marker marker, Level level)
+```
+
+Returns `true` if logging at the given level is enabled.
+
+<ParamField path="level" type="Level" required>
+  The level to test.
+</ParamField>
+
+---
+
+## Logging methods
+
+Each level provides the following overloads. Substitute `trace`, `debug`, `info`, `warn`, or `error` for `<level>` below.
+
+### Simple message
+
+```java
+public void <level>(String msg)
+```
+
+<ParamField path="msg" type="String" required>
+  The message to log.
+</ParamField>
+
+### Parameterized — one argument
+
+```java
+public void <level>(String format, Object arg)
+```
+
+Uses SLF4J parameterized logging. `{}` in `format` is replaced by the string representation of `arg`.
+
+<ParamField path="format" type="String" required>
+  A format string containing zero or more `{}` placeholders.
+</ParamField>
+<ParamField path="arg" type="Object" required>
+  The argument that replaces the first placeholder.
+</ParamField>
+
+### Parameterized — two arguments
+
+```java
+public void <level>(String format, Object arg1, Object arg2)
+```
+
+<ParamField path="format" type="String" required>
+  A format string with two `{}` placeholders.
+</ParamField>
+<ParamField path="arg1" type="Object" required>
+  First argument.
+</ParamField>
+<ParamField path="arg2" type="Object" required>
+  Second argument.
+</ParamField>
+
+### Parameterized — varargs
+
+```java
+public void <level>(String format, Object... argArray)
+```
+
+<ParamField path="format" type="String" required>
+  A format string with one or more `{}` placeholders.
+</ParamField>
+<ParamField path="argArray" type="Object...">
+  Arguments that replace the placeholders in order.
+</ParamField>
+
+### Message with throwable
+
+```java
+public void <level>(String msg, Throwable t)
+```
+
+<ParamField path="msg" type="String" required>
+  The log message.
+</ParamField>
+<ParamField path="t" type="Throwable" required>
+  The throwable whose stack trace is appended to the log entry.
+</ParamField>
+
+### Marker overloads
+
+Every overload above also has a `Marker`-prefixed variant:
+
+```java
+public void <level>(Marker marker, String msg)
+public void <level>(Marker marker, String format, Object arg)
+public void <level>(Marker marker, String format, Object arg1, Object arg2)
+public void <level>(Marker marker, String format, Object... argArray)
+public void <level>(Marker marker, String msg, Throwable t)
+```
+
+<ParamField path="marker" type="Marker" required>
+  An SLF4J `Marker` used for filtering or enriching the log event.
+</ParamField>
+
+---
+
+## Appender management
+
+`Logger` implements `AppenderAttachable<ILoggingEvent>`, so appenders can be attached and detached at runtime.
+
+### `addAppender(Appender<ILoggingEvent> newAppender)`
+
+```java
+public synchronized void addAppender(Appender<ILoggingEvent> newAppender)
+```
+
+Attaches an appender to this logger. If the appender is already attached, it will not be added a second time.
+
+<ParamField path="newAppender" type="Appender<ILoggingEvent>" required>
+  The appender to attach.
+</ParamField>
+
+### `detachAppender(Appender<ILoggingEvent> appender)`
+
+```java
+public boolean detachAppender(Appender<ILoggingEvent> appender)
+```
+
+Detaches the given appender from this logger.
+
+<ParamField path="appender" type="Appender<ILoggingEvent>" required>
+  The appender to remove.
+</ParamField>
+
+<ResponseField name="return" type="boolean">
+  `true` if the appender was found and removed; `false` otherwise.
+</ResponseField>
+
+### `detachAppender(String name)`
+
+```java
+public boolean detachAppender(String name)
+```
+
+Detaches the appender with the given name.
+
+<ParamField path="name" type="String" required>
+  The name of the appender to remove.
+</ParamField>
+
+<ResponseField name="return" type="boolean">
+  `true` if an appender with that name was found and removed.
+</ResponseField>
+
+### `detachAndStopAllAppenders()`
+
+```java
+public void detachAndStopAllAppenders()
+```
+
+Detaches and stops all appenders attached to this logger. Useful when re-reading configuration.
+
+### `getAppender(String name)`
+
+```java
+public Appender<ILoggingEvent> getAppender(String name)
+```
+
+<ParamField path="name" type="String" required>
+  The appender name to look up.
+</ParamField>
+
+<ResponseField name="return" type="Appender<ILoggingEvent>">
+  The named appender, or `null` if none is found.
+</ResponseField>
+
+### `isAttached(Appender<ILoggingEvent> appender)`
+
+```java
+public boolean isAttached(Appender<ILoggingEvent> appender)
+```
+
+<ParamField path="appender" type="Appender<ILoggingEvent>" required>
+  The appender to check.
+</ParamField>
+
+<ResponseField name="return" type="boolean">
+  `true` if the given appender is currently attached to this logger.
+</ResponseField>
+
+### `iteratorForAppenders()`
+
+```java
+public Iterator<Appender<ILoggingEvent>> iteratorForAppenders()
+```
+
+<ResponseField name="return" type="Iterator<Appender<ILoggingEvent>>">
+  An iterator over all appenders currently attached to this logger.
+</ResponseField>
+
+---
+
+## Additivity
+
+### `isAdditive()`
+
+```java
+public boolean isAdditive()
+```
+
+<ResponseField name="return" type="boolean">
+  `true` if this logger is additive (the default). An additive logger forwards log events to its own appenders and then to its ancestors' appenders.
+</ResponseField>
+
+### `setAdditive(boolean additive)`
+
+```java
+public void setAdditive(boolean additive)
+```
+
+Controls logger additivity. Set to `false` to stop event propagation to ancestor appenders once this logger's own appenders have processed the event. Children of this logger inherit this logger's appenders regardless of this flag.
+
+<ParamField path="additive" type="boolean" required>
+  `true` (default) to propagate events up the hierarchy; `false` to stop propagation at this logger.
+</ParamField>
+
+---
+
+## Example usage
+
+```java
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import org.slf4j.LoggerFactory;
+
+Logger logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger("com.example.MyService");
+
+// Assign a level programmatically
+logger.setLevel(Level.DEBUG);
+
+// Level guard to avoid string construction overhead
+if (logger.isDebugEnabled()) {
+    logger.debug("Processing item {} of {}", index, total);
+}
+
+// Log with a throwable
+try {
+    riskyOperation();
+} catch (Exception e) {
+    logger.error("Operation failed for user {}", userId, e);
+}
+
+// Disable additivity so events don't reach the root appender
+logger.setAdditive(false);
+```

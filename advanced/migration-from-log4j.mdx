@@ -1,0 +1,286 @@
+---
+title: "Migrating from Log4j 1.x"
+description: "Replace Log4j 1.x with Logback: update dependencies, configuration, and application code."
+---
+
+Log4j 1.x reached end-of-life in 2015 and has not received security fixes since. Logback is its natural successor — both were written by the same author (Ceki Gülcü) and share the same core concepts. Logback is faster, supports auto-reloading configuration, produces compressed rolling archives, and integrates natively with SLF4J.
+
+## Dependency changes
+
+<Tabs>
+  <Tab title="Maven">
+    Remove the Log4j 1.x dependency and add Logback classic plus the SLF4J API:
+
+    ```xml
+    <!-- Remove this -->
+    <dependency>
+      <groupId>log4j</groupId>
+      <artifactId>log4j</artifactId>
+      <version>1.2.17</version>
+    </dependency>
+
+    <!-- Add these -->
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <version>1.5.18</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+      <version>2.0.17</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Gradle">
+    ```groovy
+    // Remove this
+    implementation 'log4j:log4j:1.2.17'
+
+    // Add these
+    implementation 'ch.qos.logback:logback-classic:1.5.18'
+    implementation 'org.slf4j:slf4j-api:2.0.17'
+    ```
+  </Tab>
+</Tabs>
+
+`logback-classic` already depends on `logback-core`, so you do not need to add `logback-core` explicitly.
+
+### Using the Log4j-over-SLF4J bridge
+
+If your project — or any of its dependencies — uses the Log4j 1.x API directly, add the `log4j-over-slf4j` bridge. It provides a drop-in `log4j.jar` replacement that routes all Log4j API calls through SLF4J to Logback.
+
+<Tabs>
+  <Tab title="Maven">
+    ```xml
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>log4j-over-slf4j</artifactId>
+      <version>2.0.17</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Gradle">
+    ```groovy
+    implementation 'org.slf4j:log4j-over-slf4j:2.0.17'
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+Do not put both `log4j.jar` and `log4j-over-slf4j.jar` on the classpath at the same time. The bridge replaces the original jar entirely.
+</Warning>
+
+## Code migration
+
+The change to application code is minimal. Swap the Log4j import for SLF4J and use `LoggerFactory` instead of `Logger.getLogger`.
+
+<CodeGroup>
+
+```java Log4j 1.x (before)
+import org.apache.log4j.Logger;
+
+public class Log4jMain {
+
+    static Logger logger = Logger.getLogger(Log4jMain.class);
+
+    public static void main(String[] args) {
+        PropertyConfigurator.configure("log4jTrivial.properties");
+        logger.debug("Hello world");
+    }
+}
+```
+
+```java Logback / SLF4J (after)
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class LogbackMain {
+
+    static Logger logger = LoggerFactory.getLogger(LogbackMain.class);
+
+    public static void main(String[] args) {
+        logger.debug("Hello world");
+    }
+}
+```
+
+</CodeGroup>
+
+The logging call sites (`logger.debug(...)`, `logger.info(...)`, etc.) are identical — only the import and the logger-creation line change.
+
+<Tip>
+In most IDEs you can run a project-wide find-and-replace:
+- `import org.apache.log4j.Logger` → `import org.slf4j.Logger`
+- `import org.apache.log4j.LogManager` → `import org.slf4j.LoggerFactory`
+- `Logger.getLogger(` → `LoggerFactory.getLogger(`
+</Tip>
+
+## Configuration migration
+
+Log4j is configured with `log4j.properties` or `log4j.xml`. Logback uses `logback.xml`. The concepts map directly, but the syntax differs.
+
+### Properties file to XML
+
+<CodeGroup>
+
+```properties log4jTrivial.properties (before)
+log4j.rootLogger=DEBUG, TRIVIAL
+log4j.appender.TRIVIAL=chapters.migrationFromLog4j.TrivialLog4jAppender
+log4j.appender.TRIVIAL.layout=chapters.migrationFromLog4j.TrivialLog4jLayout
+```
+
+```xml logback-trivial.xml (after)
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+  <appender name="TRIVIAL"
+            class="chapters.migrationFromLog4j.TrivialLogbackAppender">
+    <layout class="chapters.migrationFromLog4j.TrivialLogbackLayout"/>
+  </appender>
+  <root level="DEBUG">
+    <appender-ref ref="TRIVIAL"/>
+  </root>
+</configuration>
+```
+
+</CodeGroup>
+
+### Common appender class name changes
+
+| Log4j 1.x class | Logback equivalent |
+|---|---|
+| `org.apache.log4j.ConsoleAppender` | `ch.qos.logback.core.ConsoleAppender` |
+| `org.apache.log4j.FileAppender` | `ch.qos.logback.core.FileAppender` |
+| `org.apache.log4j.RollingFileAppender` | `ch.qos.logback.core.rolling.RollingFileAppender` |
+| `org.apache.log4j.AsyncAppender` | `ch.qos.logback.classic.AsyncAppender` |
+| `org.apache.log4j.net.SocketAppender` | `ch.qos.logback.classic.net.SocketAppender` |
+
+### Layout and encoder differences
+
+Log4j appenders have a `layout` sub-element. Logback appenders accept either a `layout` or an `encoder`. For `ConsoleAppender` and `FileAppender`, use `encoder` with `PatternLayoutEncoder`:
+
+<CodeGroup>
+
+```xml Log4j 1.x
+<appender name="CONSOLE" class="org.apache.log4j.ConsoleAppender">
+  <layout class="org.apache.log4j.PatternLayout">
+    <param name="ConversionPattern" value="%d %-5p %c - %m%n"/>
+  </layout>
+</appender>
+```
+
+```xml Logback
+<appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+  <encoder>
+    <pattern>%d %-5level %logger - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+</CodeGroup>
+
+<Info>
+In Logback, `%p` and `%-5p` from Log4j patterns are equivalent to `%level` and `%-5level`. Both `%c` and `%logger` print the logger name.
+</Info>
+
+### Logger configuration
+
+<CodeGroup>
+
+```properties Log4j 1.x
+log4j.logger.com.example.service=WARN, FILE
+log4j.additivity.com.example.service=false
+```
+
+```xml Logback
+<logger name="com.example.service" level="WARN" additivity="false">
+  <appender-ref ref="FILE"/>
+</logger>
+```
+
+</CodeGroup>
+
+## Custom appender migration
+
+If you have a custom Log4j appender, migrate it by extending Logback's `AppenderBase<ILoggingEvent>`.
+
+<CodeGroup>
+
+```java Log4j 1.x appender (before)
+import org.apache.log4j.AppenderSkeleton;
+import org.apache.log4j.spi.LoggingEvent;
+
+public class TrivialLog4jAppender extends AppenderSkeleton {
+
+    protected void append(LoggingEvent loggingevent) {
+        String s = this.layout.format(loggingevent);
+        System.out.println(s);
+    }
+
+    public void close() { }
+
+    public boolean requiresLayout() {
+        return true;
+    }
+}
+```
+
+```java Logback appender (after)
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.core.Layout;
+
+public class TrivialLogbackAppender extends AppenderBase<ILoggingEvent> {
+
+    Layout<ILoggingEvent> layout;
+
+    @Override
+    public void start() {
+        if (this.layout == null) {
+            addError("No layout set for the appender named [" + name + "].");
+            return;
+        }
+        String header = layout.getFileHeader();
+        System.out.println(header);
+        super.start();
+    }
+
+    @Override
+    protected void append(ILoggingEvent loggingEvent) {
+        String eventAsStr = this.layout.doLayout(loggingEvent);
+        System.out.println(eventAsStr);
+    }
+
+    public Layout<ILoggingEvent> getLayout() { return layout; }
+    public void setLayout(Layout<ILoggingEvent> layout) { this.layout = layout; }
+}
+```
+
+</CodeGroup>
+
+Key differences:
+- Extend `AppenderBase<ILoggingEvent>` instead of `AppenderSkeleton`.
+- Override `append(ILoggingEvent)` instead of `append(LoggingEvent)`.
+- Override `start()` (not a constructor) to validate configuration and call `super.start()`.
+- `AppenderBase.doAppend()` only calls `append()` when `isStarted()` returns `true`, so failing to call `super.start()` silently disables the appender.
+
+## Migration checklist
+
+<Steps>
+  <Step title="Update dependencies">
+    Replace `log4j:log4j` with `logback-classic` and `slf4j-api`. Add `log4j-over-slf4j` if any code or library still references the Log4j 1.x API directly.
+  </Step>
+  <Step title="Migrate application code">
+    Replace `import org.apache.log4j.*` with `import org.slf4j.*` and change `Logger.getLogger(Foo.class)` to `LoggerFactory.getLogger(Foo.class)`.
+  </Step>
+  <Step title="Create logback.xml">
+    Create `src/main/resources/logback.xml` (or `logback-test.xml` for tests). Translate each appender and logger from your `log4j.properties` or `log4j.xml`.
+  </Step>
+  <Step title="Migrate custom appenders and layouts">
+    Extend `AppenderBase<ILoggingEvent>` and implement `LayoutBase<ILoggingEvent>` for any custom components. Wire them with Joran-compatible setter methods.
+  </Step>
+  <Step title="Verify at startup">
+    Add `<statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener"/>` temporarily to your `logback.xml` to surface any configuration errors on startup.
+  </Step>
+</Steps>

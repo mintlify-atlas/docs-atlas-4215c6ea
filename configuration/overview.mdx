@@ -1,0 +1,166 @@
+---
+title: "Configuration overview"
+description: "How Logback finds, loads, and reloads its configuration, and how to diagnose configuration problems."
+---
+
+Logback builds its configuration from an XML file at startup. If no file is found, it falls back to a minimal built-in setup so your application always has a working logger.
+
+## How Logback finds its configuration
+
+<Steps>
+  <Step title="Look for logback-test.xml on the classpath">
+    Logback first searches the classpath for a file named `logback-test.xml`. This file is typically placed under `src/test/resources` so it is only present during testing and is excluded from production JARs.
+  </Step>
+  <Step title="Look for logback.xml on the classpath">
+    If `logback-test.xml` is not found, Logback searches for `logback.xml`. Place this file under `src/main/resources` so it is packaged with your application.
+  </Step>
+  <Step title="Fall back to BasicConfigurator">
+    If neither file is found, Logback invokes `BasicConfigurator`, which attaches a `ConsoleAppender` to the root logger using a `TTLLLayout` pattern. This ensures your application always produces some output even with no configuration file present.
+  </Step>
+</Steps>
+
+### Specifying a configuration file path
+
+You can point Logback at any file on the filesystem by setting the `logback.configurationFile` system property:
+
+```bash
+java -Dlogback.configurationFile=/etc/myapp/logback.xml com.example.Main
+```
+
+The value can be a filesystem path or a classpath resource URL (`classpath:logback-prod.xml`).
+
+<Note>
+  The `logback.configurationFile` property is read once at startup. Changing it after the `LoggerContext` is initialized has no effect.
+</Note>
+
+## Auto-reload on change
+
+Logback can watch its configuration file and reload it automatically when the file changes. Enable this with the `scan` attribute on the `<configuration>` element:
+
+```xml scan2.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<configuration scan="true" scanPeriod="30 seconds">
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d [%thread] %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="STDOUT" />
+  </root>
+
+</configuration>
+```
+
+<Tip>
+  If you omit `scanPeriod`, Logback defaults to scanning every minute. Use units such as `seconds`, `minutes`, or `milliseconds`.
+</Tip>
+
+When a change is detected, `ReconfigureOnChangeTask` resets the `LoggerContext` and re-applies the updated file. If the new file contains errors, Logback falls back to the last known-good configuration automatically.
+
+## Debugging configuration problems
+
+### Enable the status listener
+
+Add a `<statusListener>` element to print Logback's internal status messages to the console. This is the fastest way to diagnose why an appender or logger is not behaving as expected:
+
+```xml onConsoleStatusListener.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<configuration debug="false">
+
+  <statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener" />
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>
+        %d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n
+      </pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="STDOUT" />
+  </root>
+
+</configuration>
+```
+
+### Enable debug mode
+
+Setting `debug="true"` on the `<configuration>` element has the same effect as adding `OnConsoleStatusListener` — all internal status messages are printed to `System.out`:
+
+```xml sample1.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+
+<configuration debug="true">
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} -%kvp- %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+<Warning>
+  Remove `debug="true"` or the status listener before deploying to production. The extra output can pollute application logs significantly.
+</Warning>
+
+## Programmatic configuration with JoranConfigurator
+
+You can configure Logback entirely in Java using `JoranConfigurator`. This is useful when you need to load a configuration file from a non-standard location, or when you want to integrate Logback into a container that manages its own lifecycle.
+
+```java JoranConfigurator example
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.joran.JoranConfigurator;
+import ch.qos.logback.core.joran.spi.JoranException;
+import org.slf4j.LoggerFactory;
+
+public class MyApp {
+    public static void main(String[] args) {
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+
+        try {
+            JoranConfigurator configurator = new JoranConfigurator();
+            configurator.setContext(context);
+            // Reset any existing configuration before applying new one
+            context.reset();
+            configurator.doConfigure("/path/to/logback.xml");
+        } catch (JoranException e) {
+            // StatusPrinter will print errors if something goes wrong
+            e.printStackTrace();
+        }
+    }
+}
+```
+
+`JoranConfigurator` processes XML through a two-phase model: the first phase parses and validates the document structure, and the second phase instantiates and wires the components.
+
+<Note>
+  Always call `context.reset()` before `doConfigure` when reconfiguring at runtime. Without it, appenders and loggers from the previous configuration accumulate alongside the new ones.
+</Note>
+
+## Summary
+
+<CardGroup cols={2}>
+  <Card title="XML syntax" icon="code" href="/configuration/xml-syntax">
+    Full reference for appenders, loggers, and the root element.
+  </Card>
+  <Card title="Variable substitution" icon="brackets-curly" href="/configuration/variable-substitution">
+    Use properties, system variables, and environment variables in your config.
+  </Card>
+  <Card title="Conditional configuration" icon="split" href="/configuration/conditional">
+    Apply different settings per environment using `<if>` blocks.
+  </Card>
+  <Card title="Appenders" icon="database" href="/appenders/overview">
+    Console, file, rolling file, async, and more.
+  </Card>
+</CardGroup>

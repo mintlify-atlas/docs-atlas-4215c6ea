@@ -1,0 +1,186 @@
+---
+title: "ConsoleAppender and FileAppender"
+description: "Configure Logback's ConsoleAppender to write to System.out or System.err, and FileAppender to write to a named file on disk."
+---
+
+The two most fundamental Logback appenders are `ConsoleAppender` — which writes to the process's standard streams — and `FileAppender` — which writes to a named file. Both extend `OutputStreamAppender` and share the same encoder and immediateFlush mechanics.
+
+## ConsoleAppender
+
+`ch.qos.logback.core.ConsoleAppender` writes formatted log events to either `System.out` or `System.err`. The stream is re-fetched on every call to `start()`, so reassigning `System.out` at runtime is reflected automatically.
+
+<Warning>
+  Logback itself logs a startup notice reminding you that writing to a console can be slow in high-throughput systems. Avoid `ConsoleAppender` as the sole appender in production environments with heavy logging.
+</Warning>
+
+### Configuration properties
+
+<ParamField body="target" type="string" default="System.out">
+  The output stream to write to. Accepted values are `System.out` and `System.err`. Any other value is ignored and the previous value (defaulting to `System.out`) is retained.
+</ParamField>
+
+<ParamField body="encoder" type="Encoder" required>
+  Controls how each event is converted to bytes. Typically a `PatternLayoutEncoder`. The default encoder type is `ch.qos.logback.classic.encoder.PatternLayoutEncoder`.
+</ParamField>
+
+<ParamField body="immediateFlush" type="boolean" default="true">
+  Inherited from `OutputStreamAppender`. When `true`, each appended event is flushed immediately. Set to `false` for higher throughput at the cost of potential loss of the last few events on abnormal JVM termination.
+</ParamField>
+
+<ParamField body="withJansi" type="boolean" default="false">
+  When `true`, wraps the output stream with a [Jansi](https://fusesource.github.io/jansi/) `AnsiConsole` stream, enabling ANSI color codes on Windows terminals. Requires the `jansi` library on the classpath.
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-Console.xml
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <!-- encoders are assigned the type
+         ch.qos.logback.classic.encoder.PatternLayoutEncoder by default -->
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+To redirect output to `System.err` instead:
+
+```xml
+<appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+  <target>System.err</target>
+  <encoder>
+    <pattern>%-5level %logger{36} - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+---
+
+## FileAppender
+
+`ch.qos.logback.core.FileAppender` opens a named file and appends events to it. Missing parent directories are created automatically. It uses a `ResilientFileOutputStream` internally, which recovers from I/O failures (such as a full disk) without stopping the appender.
+
+### Configuration properties
+
+<ParamField body="file" type="string" required>
+  Path to the log file. Trimmed of leading and trailing whitespace. If the parent directories do not exist, Logback creates them.
+</ParamField>
+
+<ParamField body="append" type="boolean" default="true">
+  When `true` (the default), events are appended to an existing file. When `false`, the file is truncated at startup.
+</ParamField>
+
+<ParamField body="immediateFlush" type="boolean" default="true">
+  Flush the output stream after every event. Set to `false` for significantly higher throughput; consider this for batch or non-interactive applications where losing a few trailing events on crash is acceptable.
+</ParamField>
+
+<ParamField body="prudent" type="boolean" default="false">
+  Enables safe multi-JVM writing to the same file using `java.nio.channels.FileLock`. When `prudent` is `true`, the `append` property is forced to `true` and `immediateFlush` is effectively always applied per-write. There is a measurable performance cost. Not compatible with compression in `RollingFileAppender`.
+</ParamField>
+
+<ParamField body="bufferSize" type="FileSize" default="8192">
+  Size of the internal write buffer, e.g., `8KB`, `16KB`. Larger buffers reduce system-call overhead when `immediateFlush` is `false`.
+</ParamField>
+
+<ParamField body="encoder" type="Encoder" required>
+  Controls event formatting and byte conversion.
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-fileAppender.xml
+<configuration>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>testFile.log</file>
+    <append>true</append>
+    <!-- set immediateFlush to false for much higher logging throughput -->
+    <immediateFlush>true</immediateFlush>
+    <!-- encoders are assigned the type
+         ch.qos.logback.classic.encoder.PatternLayoutEncoder by default -->
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+### High-throughput variant
+
+Disabling `immediateFlush` and increasing the buffer can dramatically improve logging throughput in write-intensive applications:
+
+```xml
+<appender name="FILE" class="ch.qos.logback.core.FileAppender">
+  <file>app.log</file>
+  <immediateFlush>false</immediateFlush>
+  <bufferSize>64KB</bufferSize>
+  <encoder>
+    <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+<Warning>
+  With `immediateFlush` set to `false`, log events written just before an abnormal JVM exit may be lost if they are still in the buffer. Use `immediateFlush` true (the default) in scenarios where event completeness is critical.
+</Warning>
+
+### Prudent mode for shared files
+
+Multiple JVM instances (e.g., a cluster of application servers) can safely append to the same log file when `prudent` is `true`:
+
+```xml
+<appender name="FILE" class="ch.qos.logback.core.FileAppender">
+  <file>shared.log</file>
+  <prudent>true</prudent>
+  <encoder>
+    <pattern>%d %-5level [%thread] %logger - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+<Note>
+  Prudent mode uses `java.nio.channels.FileLock`, which relies on OS-level file locking. It does not work reliably on NFS volumes or some network-attached storage systems.
+</Note>
+
+---
+
+## Comparing the two
+
+<Tabs>
+  <Tab title="ConsoleAppender">
+    ```xml
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+      <encoder>
+        <pattern>%-5level %logger{36} - %msg%n</pattern>
+      </encoder>
+    </appender>
+    ```
+    Use for development, debugging, and containerized environments where stdout/stderr are collected by the container runtime.
+  </Tab>
+  <Tab title="FileAppender">
+    ```xml
+    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+      <file>/var/log/myapp/app.log</file>
+      <encoder>
+        <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+      </encoder>
+    </appender>
+    ```
+    Use for persistent, structured logging to disk in server environments. Consider `RollingFileAppender` if the file will grow unbounded.
+  </Tab>
+</Tabs>

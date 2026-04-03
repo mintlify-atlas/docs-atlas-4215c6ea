@@ -1,0 +1,268 @@
+---
+title: "Configurator SPI"
+description: "Programmatically configure logback by implementing the Configurator interface, controlling discovery order with @ConfiguratorRank, and registering via Java's ServiceLoader."
+---
+
+The Configurator SPI lets you initialize logback entirely in code, without an XML file. Logback uses Java's `ServiceLoader` to discover `Configurator` implementations and invokes them in rank order at startup.
+
+## The Configurator interface
+
+```java
+package ch.qos.logback.classic.spi;
+
+public interface Configurator extends ContextAware {
+
+    enum ExecutionStatus {
+        NEUTRAL,
+        INVOKE_NEXT_IF_ANY,
+        DO_NOT_INVOKE_NEXT_IF_ANY
+    }
+
+    ExecutionStatus configure(LoggerContext context);
+}
+```
+
+`Configurator` extends `ContextAware`, so the framework injects a `LoggerContext` via `setContext` before calling `configure`. Your implementation can rely on `getContext()` returning a non-null context when `configure` is entered.
+
+### The configure() method
+
+<ParamField path="context" type="LoggerContext">
+  The fully initialized `LoggerContext` to configure. Use this to get loggers, attach appenders, and set levels.
+</ParamField>
+
+The return value controls whether logback continues down the list of discovered configurators:
+
+| Return value | Effect |
+|---|---|
+| `ExecutionStatus.DO_NOT_INVOKE_NEXT_IF_ANY` | Stop: no further configurators will be invoked |
+| `ExecutionStatus.INVOKE_NEXT_IF_ANY` | Continue: invoke the next configurator if one exists |
+| `ExecutionStatus.NEUTRAL` | Let the caller decide (behaves like `INVOKE_NEXT_IF_ANY` in practice) |
+
+Return `DO_NOT_INVOKE_NEXT_IF_ANY` when your configurator fully sets up the logging system and you do not want fallback configurators to overwrite your settings.
+
+---
+
+## The @ConfiguratorRank annotation
+
+`@ConfiguratorRank` controls the order in which configurators are invoked. Higher values run first.
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface ConfiguratorRank {
+    int value() default DEFAULT;
+}
+```
+
+### Rank constants
+
+| Constant | Value | Used by |
+|---|---|---|
+| `FALLBACK` | `-10` | `BasicConfigurator` — last resort only |
+| `NOMINAL` | `0` | Internal serialized-model configurator |
+| `SERIALIZED_MODEL` | `10` | Serialized model loading |
+| `DEFAULT` / `CUSTOM_LOW_PRIORITY` | `20` | Default for custom configurators |
+| `CUSTOM_NORMAL_PRIORITY` | `30` | Custom configurators that should run before the default |
+| `CUSTOM_HIGH_PRIORITY` | `40` | Custom configurators with high precedence |
+| `CUSTOM_TOP_PRIORITY` | `50` | Custom configurators that must run first |
+
+Annotate your class to control its position in the chain:
+
+```java
+@ConfiguratorRank(value = ConfiguratorRank.CUSTOM_HIGH_PRIORITY)
+public class MyConfigurator extends ContextAwareBase implements Configurator {
+    // ...
+}
+```
+
+If you omit the annotation, the default value `DEFAULT` (`20`) is used.
+
+---
+
+## Discovery via ServiceLoader
+
+Logback discovers `Configurator` implementations using Java's standard `ServiceLoader` mechanism. You must register your class in a service file on the classpath.
+
+<Steps>
+  <Step title="Create the service file">
+    Create the file:
+
+    ```
+    src/main/resources/META-INF/services/ch.qos.logback.classic.spi.Configurator
+    ```
+
+    The file name must be the fully-qualified interface name exactly as shown.
+  </Step>
+
+  <Step title="List your implementation">
+    Add the fully-qualified class name of your configurator, one per line:
+
+    ```
+    com.example.logging.MyConfigurator
+    ```
+
+    If you have multiple configurators, list each on its own line.
+  </Step>
+
+  <Step title="Verify the JAR/classpath structure">
+    After building, confirm the file appears at `META-INF/services/ch.qos.logback.classic.spi.Configurator` inside your JAR or on the classpath. `ServiceLoader` will not find your class without it.
+  </Step>
+</Steps>
+
+---
+
+## Writing a custom Configurator
+
+The following example configures a `ConsoleAppender` with a pattern layout programmatically, then returns `DO_NOT_INVOKE_NEXT_IF_ANY` to prevent any fallback configurator from running.
+
+```java
+package com.example.logging;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.encoder.PatternLayoutEncoder;
+import ch.qos.logback.classic.spi.Configurator;
+import ch.qos.logback.classic.spi.ConfiguratorRank;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.ConsoleAppender;
+import ch.qos.logback.core.spi.ContextAwareBase;
+
+@ConfiguratorRank(value = ConfiguratorRank.CUSTOM_HIGH_PRIORITY)
+public class MyConfigurator extends ContextAwareBase implements Configurator {
+
+    @Override
+    public ExecutionStatus configure(LoggerContext context) {
+        addInfo("Setting up custom configuration.");
+
+        // Build an encoder
+        PatternLayoutEncoder encoder = new PatternLayoutEncoder();
+        encoder.setContext(context);
+        encoder.setPattern("%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n");
+        encoder.start();
+
+        // Build a ConsoleAppender
+        ConsoleAppender<ILoggingEvent> appender = new ConsoleAppender<>();
+        appender.setContext(context);
+        appender.setName("STDOUT");
+        appender.setEncoder(encoder);
+        appender.start();
+
+        // Attach to root logger at INFO level
+        Logger rootLogger = context.getLogger(Logger.ROOT_LOGGER_NAME);
+        rootLogger.setLevel(Level.INFO);
+        rootLogger.addAppender(appender);
+
+        // Stop: do not let fallback configurators overwrite this setup
+        return ExecutionStatus.DO_NOT_INVOKE_NEXT_IF_ANY;
+    }
+}
+```
+
+Register it in `META-INF/services/ch.qos.logback.classic.spi.Configurator`:
+
+```
+com.example.logging.MyConfigurator
+```
+
+---
+
+## BasicConfigurator as a reference
+
+`BasicConfigurator` is logback's built-in last-resort configurator. It is the simplest real-world example of the SPI. Study it to understand the minimal setup:
+
+```java
+package ch.qos.logback.classic;
+
+import ch.qos.logback.classic.layout.TTLLLayout;
+import ch.qos.logback.classic.spi.Configurator;
+import ch.qos.logback.classic.spi.ConfiguratorRank;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.ConsoleAppender;
+import ch.qos.logback.core.encoder.LayoutWrappingEncoder;
+import ch.qos.logback.core.spi.ContextAwareBase;
+
+@ConfiguratorRank(value = ConfiguratorRank.FALLBACK)
+public class BasicConfigurator extends ContextAwareBase implements Configurator {
+
+    public BasicConfigurator() {
+    }
+
+    public ExecutionStatus configure(LoggerContext loggerContext) {
+        addInfo("Setting up default configuration.");
+
+        ConsoleAppender<ILoggingEvent> ca = new ConsoleAppender<ILoggingEvent>();
+        ca.setContext(context);
+        ca.setName("console");
+        LayoutWrappingEncoder<ILoggingEvent> encoder = new LayoutWrappingEncoder<ILoggingEvent>();
+        encoder.setContext(context);
+
+        TTLLLayout layout = new TTLLLayout();
+
+        layout.setContext(context);
+        layout.start();
+        encoder.setLayout(layout);
+
+        ca.setEncoder(encoder);
+        ca.start();
+
+        Logger rootLogger = loggerContext.getLogger(Logger.ROOT_LOGGER_NAME);
+        rootLogger.addAppender(ca);
+
+        // let the caller decide
+        return ExecutionStatus.NEUTRAL;
+    }
+}
+```
+
+Key points to notice:
+
+- `@ConfiguratorRank(value = ConfiguratorRank.FALLBACK)` gives it the lowest rank (`-10`), so it only runs when no other configurator claims the context.
+- It returns `ExecutionStatus.NEUTRAL`, allowing any subsequent (higher-ranked) configurator to also run — though in practice `FALLBACK` rank means it runs last.
+- Every component receives the `LoggerContext` via `setContext(context)` before `start()` is called.
+
+---
+
+## Using JoranConfigurator programmatically
+
+`JoranConfigurator` is the XML-based `Configurator` used by logback when a `logback.xml` file is found. You can also invoke it programmatically to load configuration from a file, URL, or `InputStream` — for example, to reload configuration at runtime or to load from a non-standard location.
+
+```java
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.joran.JoranConfigurator;
+import ch.qos.logback.core.joran.spi.JoranException;
+import org.slf4j.LoggerFactory;
+
+public class ManualJoranSetup {
+
+    public static void configure(String configFilePath) throws JoranException {
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+
+        JoranConfigurator configurator = new JoranConfigurator();
+        configurator.setContext(context);
+
+        // Reset removes all current appenders, loggers, and listeners.
+        // Call this before loading a new configuration file.
+        context.reset();
+
+        configurator.doConfigure(configFilePath);
+    }
+}
+```
+
+<Warning>
+  `context.reset()` removes all existing appenders and logger configuration. Any log events produced between the `reset()` call and the completion of `doConfigure()` will be lost.
+</Warning>
+
+`doConfigure` is overloaded to accept a `String` path, a `java.io.File`, a `java.net.URL`, or a `java.io.InputStream`. Use the `URL` or `InputStream` variants when loading configuration from the classpath or a remote source:
+
+```java
+// From classpath
+URL configUrl = getClass().getResource("/logback-custom.xml");
+configurator.doConfigure(configUrl);
+
+// From InputStream
+try (InputStream is = getClass().getResourceAsStream("/logback-custom.xml")) {
+    configurator.doConfigure(is);
+}
+```

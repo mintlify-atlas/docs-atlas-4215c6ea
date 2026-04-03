@@ -1,0 +1,141 @@
+---
+title: "Appenders overview"
+description: "Learn what appenders are in Logback, how they attach to loggers, understand appender additivity, and discover all built-in appender types."
+---
+
+An **appender** in Logback is the component responsible for receiving a logging event (`ILoggingEvent`) and writing it to a destination — a file, the console, a remote server, an email inbox, or anywhere else. Loggers do not write output themselves; they delegate to one or more attached appenders.
+
+## The Appender interface
+
+Every appender implements `ch.qos.logback.core.Appender<E>`. In practice, most appenders extend `AppenderBase<E>` (or `UnsynchronizedAppenderBase<E>` for higher throughput), which handles lifecycle management (start/stop), status reporting, and thread safety so concrete subclasses only need to implement the `append(E event)` method.
+
+```java
+// Simplified Appender contract
+public interface Appender<E> extends LifeCycle, ContextAware, FilterAttachable<E> {
+    String getName();
+    void setName(String name);
+    void doAppend(E event);
+}
+```
+
+`AppenderBase.doAppend()` acquires a lock, checks that the appender is started, runs any attached filters, and then calls `append()` — the hook subclasses implement.
+
+## Attaching appenders to loggers
+
+Appenders are declared in `logback.xml` (or `logback-spring.xml`) and referenced by loggers using `<appender-ref>`:
+
+```xml
+<configuration>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- Attach to a specific logger -->
+  <logger name="com.example.service" level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </logger>
+
+  <!-- Attach to the root logger -->
+  <root level="INFO">
+    <appender-ref ref="STDOUT" />
+  </root>
+
+</configuration>
+```
+
+A single appender can be attached to multiple loggers simultaneously.
+
+## Appender additivity
+
+By default, log events **bubble up** through the logger hierarchy. When a logger named `com.example.service` fires an event, that event is dispatched by:
+
+1. The appenders attached directly to `com.example.service`
+2. The appenders attached to `com.example` (the parent)
+3. The appenders attached to `com.example`'s parent, and so on up to the root logger
+
+This means a logger and the root logger can both receive the same event, causing **duplicate output** if both have appenders configured for the same destination.
+
+Set `additivity="false"` on a logger to stop propagation at that point:
+
+```xml
+<logger name="com.example.service" level="DEBUG" additivity="false">
+  <appender-ref ref="SERVICE_FILE" />
+</logger>
+
+<root level="INFO">
+  <appender-ref ref="STDOUT" />
+</root>
+```
+
+With `additivity="false"`, events from `com.example.service` go only to `SERVICE_FILE` and are not forwarded to the root logger's `STDOUT` appender.
+
+<Note>
+  Additivity applies to the logger hierarchy, not to multiple appenders on the same logger. A single logger can freely have multiple `<appender-ref>` elements without any additivity concern.
+</Note>
+
+## Built-in appenders
+
+<CardGroup cols={2}>
+  <Card title="ConsoleAppender" icon="terminal" href="/appenders/console-file">
+    Writes events to `System.out` or `System.err`. The simplest appender and the default choice during development.
+  </Card>
+  <Card title="FileAppender" icon="file" href="/appenders/console-file">
+    Appends events to a named file on disk. Supports append mode, prudent multi-JVM locking, and configurable buffering.
+  </Card>
+  <Card title="RollingFileAppender" icon="files" href="/appenders/rolling-file">
+    Extends `FileAppender` to automatically roll over to new files based on time, size, or both. Supports compression.
+  </Card>
+  <Card title="AsyncAppender" icon="bolt" href="/appenders/async-socket">
+    Wraps any other appender and dispatches events asynchronously via a bounded `BlockingQueue`, keeping application threads unblocked.
+  </Card>
+  <Card title="SocketAppender" icon="network" href="/appenders/async-socket">
+    Serializes events and sends them over a TCP socket to a remote `SimpleSocketServer` or `ServerSocketReceiver`.
+  </Card>
+  <Card title="SSLSocketAppender" icon="lock" href="/appenders/async-socket">
+    Like `SocketAppender` but uses SSL/TLS for an encrypted channel to the remote log server.
+  </Card>
+  <Card title="SyslogAppender" icon="server" href="/appenders/async-socket">
+    Sends events to a syslog daemon over UDP. Maps Logback levels to standard syslog severities.
+  </Card>
+  <Card title="SMTPAppender" icon="mail" href="/appenders/async-socket">
+    Accumulates events in a cyclic buffer and emails the buffer contents when a triggering event (typically ERROR) occurs.
+  </Card>
+  <Card title="SiftingAppender" icon="filter" href="/appenders/sifting">
+    Creates and manages child appenders dynamically, routing each event to a different appender instance based on an MDC value or other discriminator.
+  </Card>
+</CardGroup>
+
+## Encoders and layouts
+
+Most output appenders require an **encoder** to serialize the event into bytes. The default encoder is `PatternLayoutEncoder`, which uses a pattern string to format each event:
+
+```xml
+<encoder>
+  <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+</encoder>
+```
+
+<Tip>
+  An encoder controls both formatting (via a layout) and byte conversion in one step, making it more efficient than using a standalone layout. Prefer `<encoder>` over `<layout>` for all new configurations.
+</Tip>
+
+## Filters
+
+Any appender can have one or more **filters** that accept, deny, or pass through events before the appender processes them. Filters are evaluated in declaration order:
+
+```xml
+<appender name="ERRORS_ONLY" class="ch.qos.logback.core.FileAppender">
+  <file>errors.log</file>
+  <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+    <level>ERROR</level>
+  </filter>
+  <encoder>
+    <pattern>%d %-5level %logger - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+See the [Filters](/filters) section for the full list of built-in filters and how to write custom ones.

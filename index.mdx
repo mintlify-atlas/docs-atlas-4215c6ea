@@ -1,97 +1,67 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Logback — The Reliable Java Logging Framework"
+description: "Fast, flexible, and production-proven logging for Java and JVM applications. The native implementation of SLF4J."
 ---
 
-## Setting up
+Logback is the successor to the popular `log4j` project, designed by the same author. It implements the [SLF4J](https://www.slf4j.org/) API natively, giving you a zero-overhead logging facade with a powerful, configurable backend.
 
-Get your documentation site up and running in minutes.
+Whether you need to roll log files by time and size, route logs to different destinations per thread, structure your output as JSON, or reload configuration without restarting your application — Logback handles it out of the box.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Add Logback to your project and write your first log message in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Configuration" icon="gear" href="/configuration/overview">
+    Learn how to configure Logback with XML, including appenders, loggers, and levels
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Appenders" icon="database" href="/appenders/overview">
+    Explore console, file, rolling, async, socket, SMTP, syslog, and sifting appenders
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/logger">
+    Browse the full public API for loggers, contexts, appenders, and extension points
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why Logback?
 
-Everything you need to create world-class documentation.
+<CardGroup cols={3}>
+  <Card title="Native SLF4J" icon="bolt">
+    Implements SLF4J directly — no adapter layer, no overhead. Parametrized log messages avoid string concatenation when logging is disabled.
+  </Card>
+  <Card title="Powerful Configuration" icon="file-code">
+    XML configuration via the Joran framework with variables, conditionals, includes, and automatic reload on change.
+  </Card>
+  <Card title="Rich Appenders" icon="layer-group">
+    Console, file, rolling file with size+time policies, async, sifting, SMTP, socket, syslog — all built in.
+  </Card>
+  <Card title="Structured Logging" icon="brackets-curly">
+    `JsonEncoder` produces structured JSON output compatible with log aggregators like ELK and Splunk.
+  </Card>
+  <Card title="Turbo Filters" icon="filter">
+    High-performance filters evaluated before any logger-level check — MDCFilter, DuplicateMessageFilter, and more.
+  </Card>
+  <Card title="MDC Support" icon="tags">
+    Mapped Diagnostic Context propagates per-request contextual data (user ID, request ID) through your entire call stack.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started
 
-## Need inspiration?
+<Steps>
+  <Step title="Add the dependency">
+    Add `logback-classic` to your Maven or Gradle build. It pulls in `logback-core` and `slf4j-api` automatically.
+  </Step>
+  <Step title="Obtain a logger">
+    Use `LoggerFactory.getLogger(MyClass.class)` from SLF4J. No Logback-specific imports needed in your application code.
+  </Step>
+  <Step title="Configure with XML">
+    Place a `logback.xml` file on your classpath. Logback finds it automatically and configures appenders, encoders, and log levels.
+  </Step>
+  <Step title="Run your application">
+    Logback is production-ready from the first line. Add rolling policies, filters, and structured output as your needs grow.
+  </Step>
+</Steps>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Note>
+  Logback 1.5.x requires Java 11 at runtime and Java 21 to build. It works with SLF4J 2.0.x and is a drop-in replacement for the 1.4.x series.
+</Note>

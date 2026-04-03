@@ -1,0 +1,232 @@
+---
+title: "Mapped Diagnostic Context (MDC)"
+description: "Attach contextual key-value data to log output on a per-thread basis using MDC."
+---
+
+The Mapped Diagnostic Context (MDC) is a thread-local key-value store that lets you stamp every log statement produced by a thread with contextual data — without changing any logging call site. A common use-case is attaching a username or request ID at the entry point of a request so that every subsequent log statement for that request includes the value automatically.
+
+## How MDC works
+
+MDC is implemented as a `ThreadLocal` map. When you call `MDC.put(key, value)`, the value is stored in the map for the current thread only. Any log event produced by that thread can then include the value by referencing `%X{key}` in the pattern. When the thread is done with the context, you call `MDC.remove(key)` to clean up.
+
+```java
+import org.slf4j.MDC;
+
+MDC.put("userid", "john.doe");
+// ... all log statements on this thread now carry userid=john.doe
+MDC.remove("userid");
+```
+
+<Note>
+MDC values are stored per-thread. Child threads spawned from a parent do **not** automatically inherit the parent's MDC. See [MDC and managed threads](#mdc-and-managed-threads) for how to handle this.
+</Note>
+
+## Using MDC values in patterns
+
+Reference MDC values in a `PatternLayout` pattern with `%X{key}`. Use `%mdc` to print the entire MDC map.
+
+### `%X{key}` — single value
+
+Inserts the value stored under `key`, or an empty string if the key is absent.
+
+### `%mdc` — full map
+
+Inserts all key-value pairs in `key1=value1, key2=value2` format.
+
+## Example: SimpleMDC
+
+The following example from `SimpleMDC.java` puts two MDC values — `first` and `last` — before logging:
+
+```java
+MDC.put("first", "Dorothy");
+
+// configure logging
+configureViaXML_File();
+
+Logger logger = LoggerFactory.getLogger(SimpleMDC.class);
+MDC.put("last", "Parker");
+
+logger.info("Check enclosed.");
+logger.debug("The most beautiful two words in English.");
+
+MDC.put("first", "Richard");
+MDC.put("last", "Nixon");
+logger.info("I am not a crook.");
+logger.info("Attributed to the former US president. 17 Nov 1973.");
+```
+
+The configuration in `simpleMDC.xml` references these keys in the pattern:
+
+```xml
+<configuration>
+
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>%X{first} %X{last} - %m%n</Pattern>
+    </layout>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="CONSOLE" />
+  </root>
+</configuration>
+```
+
+This produces output like:
+
+```
+Dorothy Parker - Check enclosed.
+Dorothy Parker - The most beautiful two words in English.
+Richard Nixon - I am not a crook.
+Richard Nixon - Attributed to the former US president. 17 Nov 1973.
+```
+
+### Richer pattern example
+
+The `mdc1.xml` configuration adds elapsed time, thread name, and level alongside two MDC keys (`client` and `number`):
+
+```xml
+<configuration>
+
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>%-4r [%thread] %-5level C:%X{client} N:%X{number} - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <root>
+    <level value="debug"/>
+    <appender-ref ref="CONSOLE"/>
+  </root>
+</configuration>
+```
+
+## MDC and managed threads
+
+Because MDC is `ThreadLocal`, values do not propagate to new threads automatically. If your application uses thread pools, executors, or spawns worker threads, MDC values set on the parent thread will be absent in those threads.
+
+<Warning>
+In frameworks that reuse threads from a pool (servlet containers, reactive pipelines, virtual thread schedulers), you must propagate the MDC context manually or the child thread will log with empty MDC values.
+</Warning>
+
+To propagate MDC values into a worker thread:
+
+```java
+// Capture the parent thread's MDC map
+Map<String, String> mdcContext = MDC.getCopyOfContextMap();
+
+executor.submit(() -> {
+    if (mdcContext != null) {
+        MDC.setContextMap(mdcContext);
+    }
+    try {
+        // worker logic — MDC values are now present
+        logger.info("Processing in worker thread");
+    } finally {
+        MDC.clear();
+    }
+});
+```
+
+## Servlet filter pattern
+
+The cleanest way to populate MDC in a web application is a servlet filter. The filter puts the authenticated username into MDC before the request reaches any handler, and removes it unconditionally in the `finally` block — even if the handler throws.
+
+The `UserServletFilter` from the Logback examples demonstrates this pattern:
+
+```java
+public class UserServletFilter implements Filter {
+
+    private final String USER_KEY = "username";
+
+    public void doFilter(ServletRequest request, ServletResponse response,
+                         FilterChain chain) throws IOException, ServletException {
+
+        boolean successfulRegistration = false;
+        HttpServletRequest req = (HttpServletRequest) request;
+        Principal principal = req.getUserPrincipal();
+
+        if (principal != null) {
+            String username = principal.getName();
+            successfulRegistration = registerUsername(username);
+        }
+
+        try {
+            chain.doFilter(request, response);
+        } finally {
+            if (successfulRegistration) {
+                MDC.remove(USER_KEY);
+            }
+        }
+    }
+
+    private boolean registerUsername(String username) {
+        if (username != null && username.trim().length() > 0) {
+            MDC.put(USER_KEY, username);
+            return true;
+        }
+        return false;
+    }
+}
+```
+
+Register the filter in `web.xml` or as a Spring `@Bean`, then add `%X{username}` to your pattern:
+
+```xml
+<Pattern>%d{HH:mm:ss} [%thread] %-5level %X{username} - %msg%n</Pattern>
+```
+
+Every log statement produced during the request will now include the authenticated username.
+
+<Steps>
+  <Step title="Add the filter">
+    Register `UserServletFilter` (or your own implementation) in your servlet container so it runs before any request handler.
+  </Step>
+  <Step title="Populate MDC in the filter">
+    Call `MDC.put(USER_KEY, username)` after extracting the principal. Track whether the put succeeded so you know whether to clean up.
+  </Step>
+  <Step title="Update the pattern">
+    Add `%X{username}` (or whichever key you used) to your `PatternLayout` pattern in `logback.xml`.
+  </Step>
+  <Step title="Clean up in finally">
+    Always call `MDC.remove(USER_KEY)` in a `finally` block to prevent MDC leaks when threads are returned to a pool.
+  </Step>
+</Steps>
+
+## Programmatic configuration
+
+You can also configure MDC patterns entirely in code, without an XML file:
+
+```java
+LoggerContext loggerContext = (LoggerContext) LoggerFactory.getILoggerFactory();
+loggerContext.reset();
+
+PatternLayoutEncoder layout = new PatternLayoutEncoder();
+layout.setContext(loggerContext);
+layout.setPattern("%X{first} %X{last} - %m%n");
+layout.start();
+
+ConsoleAppender<ILoggingEvent> appender = new ConsoleAppender<>();
+appender.setContext(loggerContext);
+appender.setEncoder(layout);
+appender.start();
+
+ch.qos.logback.classic.Logger root =
+    (ch.qos.logback.classic.Logger) LoggerFactory.getLogger("root");
+root.addAppender(appender);
+```
+
+<Tip>
+Prefer XML or programmatic configuration depending on your deployment model. XML is easier to change without recompiling; programmatic configuration is useful for tests or embedded scenarios.
+</Tip>
+
+## Key API summary
+
+| Method | Description |
+|---|---|
+| `MDC.put(key, value)` | Store a value in the current thread's MDC map. |
+| `MDC.get(key)` | Retrieve a value from the current thread's MDC map. |
+| `MDC.remove(key)` | Remove a single key from the current thread's MDC map. |
+| `MDC.clear()` | Remove all keys from the current thread's MDC map. |
+| `MDC.getCopyOfContextMap()` | Return a snapshot of the current thread's MDC map. |
+| `MDC.setContextMap(map)` | Replace the entire MDC map for the current thread. |

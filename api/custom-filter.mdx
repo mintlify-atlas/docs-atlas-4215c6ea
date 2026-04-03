@@ -1,0 +1,331 @@
+---
+title: "Custom filters"
+description: "Build custom regular filters and turbo filters to control which logging events are processed by appenders or the logging system."
+---
+
+Logback has two distinct filter extension points:
+
+- **Regular filters** (`Filter<ILoggingEvent>`) are attached to individual appenders and evaluate fully constructed `ILoggingEvent` objects.
+- **TurboFilters** (`TurboFilter`) are attached to the `LoggerContext` and run before the event object is created, giving them the ability to short-circuit logging entirely.
+
+## When to use each
+
+| | Regular filter | TurboFilter |
+|---|---|---|
+| Attached to | Individual appender | Entire `LoggerContext` |
+| Runs | After level check, after event is created | Before level check, before event is created |
+| Has access to | Full `ILoggingEvent` (MDC, formatted message, stack trace, …) | Raw call-site parameters (marker, logger, level, format string, args, throwable) |
+| Use when | You need to accept or reject events per-appender based on event content | You need system-wide filtering or need to bypass the effective level check |
+
+---
+
+## Regular filter
+
+Extend `ch.qos.logback.core.filter.Filter<ILoggingEvent>` and implement the `decide` method.
+
+### The decide() method
+
+<ParamField path="event" type="E">
+  The logging event to evaluate. For logback-classic this is `ILoggingEvent`, providing access to the message, level, logger name, thread name, MDC map, markers, and exception information.
+</ParamField>
+
+Return one of three `FilterReply` values:
+
+| Return value | Effect |
+|---|---|
+| `FilterReply.ACCEPT` | Accept the event immediately; skip remaining filters in the chain |
+| `FilterReply.DENY` | Drop the event; skip remaining filters |
+| `FilterReply.NEUTRAL` | Pass to the next filter; if this is the last filter, the event is accepted |
+
+### Implementing a regular filter
+
+<Steps>
+  <Step title="Extend Filter">
+    ```java
+    import ch.qos.logback.classic.spi.ILoggingEvent;
+    import ch.qos.logback.core.filter.Filter;
+    import ch.qos.logback.core.spi.FilterReply;
+
+    public class MyFilter extends Filter<ILoggingEvent> {
+
+        @Override
+        public FilterReply decide(ILoggingEvent event) {
+            // return ACCEPT, DENY, or NEUTRAL
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Add configuration properties (optional)">
+    Expose JavaBean setters for any properties you want to configure from XML:
+
+    ```java
+    private String keyword;
+
+    public void setKeyword(String keyword) {
+        this.keyword = keyword;
+    }
+
+    public String getKeyword() {
+        return keyword;
+    }
+    ```
+  </Step>
+
+  <Step title="Validate configuration in start()">
+    Override `start()` to check that required properties are set before the filter becomes active:
+
+    ```java
+    @Override
+    public void start() {
+        if (keyword == null || keyword.isEmpty()) {
+            addError("No keyword configured for filter [" + getName() + "].");
+            return;
+        }
+        super.start();
+    }
+    ```
+  </Step>
+</Steps>
+
+### Real example: SampleFilter
+
+The following is the real `SampleFilter` from the logback source tree. It accepts any event whose message contains the string `"sample"`, and passes everything else to the next filter:
+
+```java
+package chapters.filters;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.filter.Filter;
+import ch.qos.logback.core.spi.FilterReply;
+
+public class SampleFilter extends Filter<ILoggingEvent> {
+
+    @Override
+    public FilterReply decide(ILoggingEvent event) {
+        if (event.getMessage() != null && event.getMessage().contains("sample")) {
+            return FilterReply.ACCEPT;
+        } else {
+            return FilterReply.NEUTRAL;
+        }
+    }
+}
+```
+
+### XML configuration
+
+Attach a regular filter inside an `<appender>` block using the `<filter>` element:
+
+```xml
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="chapters.filters.SampleFilter" />
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+If your filter has configurable properties, set them as child elements:
+
+```xml
+<filter class="com.example.KeywordFilter">
+  <keyword>important</keyword>
+</filter>
+```
+
+---
+
+## TurboFilter
+
+Extend `ch.qos.logback.classic.turbo.TurboFilter` and implement the `decide` method. TurboFilters operate on the raw parameters of a logging call before the framework decides whether to create an `ILoggingEvent`, making them more efficient than regular filters for high-throughput scenarios.
+
+### The decide() method
+
+```java
+public abstract FilterReply decide(
+    Marker marker,
+    Logger logger,
+    Level level,
+    String format,
+    Object[] params,
+    Throwable t
+);
+```
+
+<ParamField path="marker" type="Marker">
+  The SLF4J marker attached to the logging call, or `null` if none was provided.
+</ParamField>
+
+<ParamField path="logger" type="Logger">
+  The logback `Logger` instance that originated the call. Use `logger.getName()` to get the logger's name.
+</ParamField>
+
+<ParamField path="level" type="Level">
+  The logback `Level` of the logging call (e.g., `Level.DEBUG`, `Level.INFO`).
+</ParamField>
+
+<ParamField path="format" type="String">
+  The raw SLF4J message format string before argument substitution (e.g., `"User {} logged in"`).
+</ParamField>
+
+<ParamField path="params" type="Object[]">
+  The arguments to substitute into the format string, or `null` if none were supplied.
+</ParamField>
+
+<ParamField path="t" type="Throwable">
+  The throwable passed to the logging call, or `null` if none was provided.
+</ParamField>
+
+Return values have the same meaning as for regular filters:
+
+| Return value | Effect |
+|---|---|
+| `FilterReply.ACCEPT` | Force the event to be logged, bypassing the effective level check |
+| `FilterReply.DENY` | Suppress the event entirely |
+| `FilterReply.NEUTRAL` | Let the normal effective level check proceed |
+
+<Note>
+  `FilterReply.ACCEPT` from a TurboFilter bypasses the logger's effective level. An `ACCEPT` on a `DEBUG` event from a logger configured at `INFO` will still produce a log record.
+</Note>
+
+### Implementing a TurboFilter
+
+<Steps>
+  <Step title="Extend TurboFilter">
+    ```java
+    import ch.qos.logback.classic.Level;
+    import ch.qos.logback.classic.Logger;
+    import ch.qos.logback.classic.turbo.TurboFilter;
+    import ch.qos.logback.core.spi.FilterReply;
+    import org.slf4j.Marker;
+
+    public class MyTurboFilter extends TurboFilter {
+
+        @Override
+        public FilterReply decide(
+                Marker marker, Logger logger,
+                Level level, String format,
+                Object[] params, Throwable t) {
+            // return ACCEPT, DENY, or NEUTRAL
+        }
+    }
+    ```
+  </Step>
+
+  <Step title="Guard against calls before start()">
+    The base class provides `isStarted()`. Return `NEUTRAL` early if the filter has not yet been started, so you do not apply logic before configuration properties are validated:
+
+    ```java
+    @Override
+    public FilterReply decide(
+            Marker marker, Logger logger,
+            Level level, String format,
+            Object[] params, Throwable t) {
+
+        if (!isStarted()) {
+            return FilterReply.NEUTRAL;
+        }
+        // ... filter logic
+    }
+    ```
+  </Step>
+
+  <Step title="Initialize state in start()">
+    Use `start()` to prepare any state that depends on configured properties, then call `super.start()`:
+
+    ```java
+    @Override
+    public void start() {
+        if (someRequiredProperty == null) {
+            addError("Required property not set on TurboFilter [" + getName() + "].");
+            return;
+        }
+        // initialize state
+        super.start();
+    }
+    ```
+  </Step>
+</Steps>
+
+### Real example: SampleTurboFilter
+
+The following is the real `SampleTurboFilter` from the logback source tree. It accepts any event that carries a specific marker, configurable via the `marker` property:
+
+```java
+package chapters.filters;
+
+import org.slf4j.Marker;
+import org.slf4j.MarkerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
+
+public class SampleTurboFilter extends TurboFilter {
+
+    String marker;
+    Marker markerToAccept;
+
+    @Override
+    public FilterReply decide(Marker marker, Logger logger, Level level,
+                              String format, Object[] params, Throwable t) {
+
+        if (!isStarted()) {
+            return FilterReply.NEUTRAL;
+        }
+
+        if ((markerToAccept.equals(marker))) {
+            return FilterReply.ACCEPT;
+        } else {
+            return FilterReply.NEUTRAL;
+        }
+    }
+
+    public String getMarker() {
+        return marker;
+    }
+
+    public void setMarker(String markerStr) {
+        this.marker = markerStr;
+    }
+
+    @Override
+    public void start() {
+        if (marker != null && marker.trim().length() > 0) {
+            markerToAccept = MarkerFactory.getMarker(marker);
+            super.start();
+        }
+    }
+}
+```
+
+### XML configuration
+
+Attach a TurboFilter inside the `<configuration>` root element using the `<turboFilter>` element. TurboFilters apply to the entire `LoggerContext`, not to a single appender:
+
+```xml
+<configuration>
+  <turboFilter class="chapters.filters.SampleTurboFilter">
+    <marker>ACCEPT_ME</marker>
+  </turboFilter>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+Multiple TurboFilters are evaluated in declaration order. The first non-`NEUTRAL` reply wins.

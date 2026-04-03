@@ -1,0 +1,309 @@
+---
+title: "Filters"
+description: "Attach filters to appenders to accept, deny, or pass log events through a chain. Use LevelFilter, ThresholdFilter, EvaluatorFilter, or write your own."
+keywords: ["logback", "filter", "LevelFilter", "ThresholdFilter", "EvaluatorFilter", "FilterReply", "appender filter", "custom filter"]
+---
+
+Filters are attached directly to appenders. Each time an appender receives a log event, it runs the event through its filter chain before writing anything. Filters let you route events to specific destinations — for example, send only `ERROR` messages to a file appender while everything else goes to the console.
+
+<Note>
+  Filters described on this page operate at the appender level and receive a fully constructed `ILoggingEvent`. If you need filtering before the event is created — for example, to suppress logging before it incurs any overhead — see [Turbo Filters](/filters/turbo-filters).
+</Note>
+
+## The filter chain and FilterReply
+
+Every filter implements `Filter<E>` and overrides a single method:
+
+```java
+public abstract FilterReply decide(E event);
+```
+
+The return value is a `FilterReply` enum with three values:
+
+<CardGroup cols={3}>
+  <Card title="ACCEPT" icon="circle-check">
+    The event is logged immediately. Remaining filters in the chain are skipped.
+  </Card>
+  <Card title="NEUTRAL" icon="circle-minus">
+    Pass the event to the next filter. If no filters remain, the appender logs the event.
+  </Card>
+  <Card title="DENY" icon="circle-xmark">
+    The event is dropped. The appender does not log it.
+  </Card>
+</CardGroup>
+
+The chain works sequentially. If every filter returns `NEUTRAL`, the event is eventually accepted by default.
+
+---
+
+## LevelFilter
+
+`LevelFilter` matches events by exact level equality. Configure `<onMatch>` and `<onMismatch>` to decide what happens when an event's level matches — or doesn't match — the configured `<level>`.
+
+**Class:** `ch.qos.logback.classic.filter.LevelFilter`
+
+```java
+// From LevelFilter.java
+public FilterReply decide(ILoggingEvent event) {
+    if (!isStarted()) {
+        return FilterReply.NEUTRAL;
+    }
+    if (event.getLevel().equals(level)) {
+        return onMatch;
+    } else {
+        return onMismatch;
+    }
+}
+```
+
+### Configuration
+
+The following example routes only `INFO`-level events to the console appender. Events at any other level are denied.
+
+```xml levelFilterConfig.xml
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="ch.qos.logback.classic.filter.LevelFilter">
+      <level>INFO</level>
+      <onMatch>ACCEPT</onMatch>
+      <onMismatch>DENY</onMismatch>
+    </filter>
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{30} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="CONSOLE" />
+  </root>
+</configuration>
+```
+
+### Parameters
+
+| Property | Type | Description |
+|---|---|---|
+| `level` | `Level` | The level to match against. Required. |
+| `onMatch` | `FilterReply` | Reply when the event's level equals `level`. Defaults to `NEUTRAL`. |
+| `onMismatch` | `FilterReply` | Reply when the event's level does not equal `level`. Defaults to `NEUTRAL`. |
+
+---
+
+## ThresholdFilter
+
+`ThresholdFilter` denies events below a configured level and returns `NEUTRAL` for events at or above it. Unlike `LevelFilter`, it does not need `onMatch`/`onMismatch` — the behaviour is fixed: events below the threshold are dropped; others pass through.
+
+**Class:** `ch.qos.logback.classic.filter.ThresholdFilter`
+
+```java
+// From ThresholdFilter.java
+public FilterReply decide(ILoggingEvent event) {
+    if (!isStarted()) {
+        return FilterReply.NEUTRAL;
+    }
+    if (event.getLevel().isGreaterOrEqual(level)) {
+        return FilterReply.NEUTRAL;
+    } else {
+        return FilterReply.DENY;
+    }
+}
+```
+
+### Configuration
+
+The following example denies `TRACE` and `DEBUG` events. `INFO`, `WARN`, and `ERROR` pass through.
+
+```xml thresholdFilterConfig.xml
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <!-- deny all events with a level below INFO, that is TRACE and DEBUG -->
+    <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+      <level>INFO</level>
+    </filter>
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{30} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="CONSOLE" />
+  </root>
+</configuration>
+```
+
+### Parameters
+
+| Property | Type | Description |
+|---|---|---|
+| `level` | `String` | Events below this level are denied. Required. |
+
+---
+
+## EvaluatorFilter
+
+`EvaluatorFilter` delegates its decision to an `EventEvaluator`. The built-in evaluator, `JaninoEventEvaluator`, compiles and runs a Java expression against each event at runtime using the [Janino](https://janino-compiler.github.io/janino/) embedded compiler.
+
+**Class:** `ch.qos.logback.core.filter.EvaluatorFilter`
+
+The filter evaluates the expression and then returns `onMatch` or `onMismatch` accordingly:
+
+```java
+// From EvaluatorFilter.java
+public FilterReply decide(E event) {
+    if (!isStarted() || !evaluator.isStarted()) {
+        return FilterReply.NEUTRAL;
+    }
+    try {
+        if (evaluator.evaluate(event)) {
+            return onMatch;
+        } else {
+            return onMismatch;
+        }
+    } catch (EvaluationException e) {
+        addError("Evaluator " + evaluator.getName() + " threw an exception", e);
+        return FilterReply.NEUTRAL;
+    }
+}
+```
+
+<Warning>
+  `EvaluatorFilter` requires `logback-classic` and the Janino library on the classpath. Add `janino` as a dependency if you use `JaninoEventEvaluator`.
+</Warning>
+
+### Configuration
+
+The following example denies any event whose message contains the word `"billing"`:
+
+```xml basicEventEvaluator.xml
+<configuration debug="true">
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="ch.qos.logback.core.filter.EvaluatorFilter">
+      <evaluator>
+        <expression>message.contains("billing")</expression>
+      </evaluator>
+      <OnMismatch>NEUTRAL</OnMismatch>
+      <OnMatch>DENY</OnMatch>
+    </filter>
+    <layout>
+      <pattern>%-4relative [%thread] %-5level %logger - %msg%n</pattern>
+    </layout>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+You can also use a `<matcher>` inside the evaluator to apply a compiled regex against the formatted message:
+
+```xml evaluatorWithMatcher.xml
+<configuration debug="true">
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="ch.qos.logback.core.filter.EvaluatorFilter">
+      <evaluator>
+        <matcher>
+          <Name>odd</Name>
+          <regex>statement [13579]</regex>
+        </matcher>
+        <expression>odd.matches(formattedMessage)</expression>
+      </evaluator>
+      <OnMismatch>NEUTRAL</OnMismatch>
+      <OnMatch>DENY</OnMatch>
+    </filter>
+    <layout>
+      <pattern>%-4relative [%thread] %-5level %logger - %msg%n</pattern>
+    </layout>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+### Available expression variables
+
+Inside a Janino expression, the following variables are pre-bound to the current `ILoggingEvent`:
+
+| Variable | Type | Description |
+|---|---|---|
+| `message` | `String` | The raw (unformatted) log message. |
+| `formattedMessage` | `String` | The message after argument substitution. |
+| `logger` | `String` | The logger name. |
+| `level` | `int` | The numeric level value. |
+| `marker` | `Marker` | The event's marker, or `null`. |
+| `mdc` | `Map<String, String>` | The MDC at the time of the logging call. |
+| `throwable` | `Throwable` | The attached throwable, or `null`. |
+
+### Parameters
+
+| Property | Type | Description |
+|---|---|---|
+| `evaluator` | `EventEvaluator` | The evaluator instance. Required. |
+| `onMatch` | `FilterReply` | Reply when the expression returns `true`. Defaults to `NEUTRAL`. |
+| `onMismatch` | `FilterReply` | Reply when the expression returns `false`. Defaults to `NEUTRAL`. |
+
+---
+
+## Writing a custom filter
+
+Extend `Filter<ILoggingEvent>` and implement `decide()`. Return `ACCEPT`, `NEUTRAL`, or `DENY` based on any property of the event.
+
+```java SampleFilter.java
+package chapters.filters;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.filter.Filter;
+import ch.qos.logback.core.spi.FilterReply;
+
+public class SampleFilter extends Filter<ILoggingEvent> {
+
+    @Override
+    public FilterReply decide(ILoggingEvent event) {
+        if (event.getMessage() != null && event.getMessage().contains("sample")) {
+            return FilterReply.ACCEPT;
+        } else {
+            return FilterReply.NEUTRAL;
+        }
+    }
+}
+```
+
+Register it in your configuration using the fully-qualified class name:
+
+```xml sampleFilterConfig.xml
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <filter class="chapters.filters.SampleFilter" />
+    <encoder>
+      <pattern>
+        %-4relative [%thread] %-5level %logger - %msg%n
+      </pattern>
+    </encoder>
+  </appender>
+
+  <root>
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+<Steps>
+  <Step title="Extend Filter">
+    Subclass `ch.qos.logback.core.filter.Filter<ILoggingEvent>`. If your filter needs `onMatch`/`onMismatch` properties, extend `AbstractMatcherFilter<ILoggingEvent>` instead.
+  </Step>
+  <Step title="Implement decide()">
+    Inspect the `ILoggingEvent` and return `ACCEPT`, `NEUTRAL`, or `DENY`. Always handle the `!isStarted()` case by returning `NEUTRAL`.
+  </Step>
+  <Step title="Add configurable properties">
+    Expose setter methods (e.g., `setLevel(String level)`) so Joran can bind XML attributes at startup.
+  </Step>
+  <Step title="Register in XML">
+    Add a `<filter class="...">` element inside your `<appender>` block with the fully-qualified class name.
+  </Step>
+</Steps>
+
+<Tip>
+  If your filter needs to run before logger-level checks — for example, to suppress all logging for a given request with zero overhead — use a [TurboFilter](/filters/turbo-filters) instead.
+</Tip>

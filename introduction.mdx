@@ -1,0 +1,112 @@
+---
+title: "Introduction"
+description: "What Logback is, how it relates to SLF4J, and what you get out of the box."
+---
+
+Logback is a reliable, fast, and flexible logging framework for Java and JVM applications. It is the direct successor to the `log4j` project, designed by the same author (Ceki Gülcü), and is the **native implementation** of the [SLF4J](https://www.slf4j.org/) logging facade.
+
+Because Logback implements SLF4J natively — rather than through an adapter — there is no translation layer between your application code and the logging backend. This means zero overhead when a log statement is disabled, and full fidelity for all SLF4J features including parameterized messages, markers, and key-value pairs.
+
+## Relationship to SLF4J
+
+SLF4J (Simple Logging Facade for Java) is an API, not an implementation. Your application code calls SLF4J methods; the actual work of writing log records is done by the backend you bind at deployment time.
+
+Logback is the reference backend for SLF4J. When you put `logback-classic` on the classpath, the SLF4J `LoggerFactory` automatically resolves to Logback's `LoggerContext` with no additional configuration. You write your application against the SLF4J API, and Logback handles the rest.
+
+```java
+// Your application only imports SLF4J
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+Logger logger = LoggerFactory.getLogger(MyService.class);
+logger.info("Application started");
+```
+
+<Tip>
+Because your code only imports `org.slf4j.*`, you can swap the logging backend in production (for example, to a different SLF4J implementation) without touching any application source files.
+</Tip>
+
+## The three modules
+
+Logback is organized into three separate Maven artifacts. You only need to declare `logback-classic` as a dependency — it pulls in `logback-core` transitively.
+
+<CardGroup cols={3}>
+  <Card title="logback-core" icon="cube">
+    The foundation shared by all modules. Provides the `Appender`, `Layout`, `Encoder`, `Filter`, and `Context` abstractions, along with the Joran XML configuration engine. Not used directly by application code.
+  </Card>
+  <Card title="logback-classic" icon="graduation-cap">
+    The main module. Implements the SLF4J `ILoggerFactory` and `Logger` interfaces, defines the `Level` hierarchy, and wires together the full logging pipeline. This is the artifact you declare as a dependency.
+  </Card>
+  <Card title="logback-access" icon="globe">
+    An optional module for HTTP access logging. Integrates with servlet containers such as Jetty and Tomcat to log HTTP requests and responses, completely independently of logback-classic.
+  </Card>
+</CardGroup>
+
+### Module coordinates
+
+<Tabs>
+  <Tab title="logback-classic">
+    ```xml
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <version>1.5.18</version>
+    </dependency>
+    ```
+    Transitively pulls in `logback-core` and `slf4j-api`. This is all most applications need.
+  </Tab>
+  <Tab title="logback-core">
+    ```xml
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-core</artifactId>
+      <version>1.5.18</version>
+    </dependency>
+    ```
+    Needed only if you are writing a custom appender or encoder as a library, without a dependency on `logback-classic`.
+  </Tab>
+  <Tab title="logback-access">
+    ```xml
+    <dependency>
+      <groupId>ch.qos.logback.access</groupId>
+      <artifactId>logback-access-jetty12</artifactId>
+      <version>2.0.12</version>
+    </dependency>
+    ```
+    The access module is released as a separate project. The exact artifact name depends on your servlet container.
+  </Tab>
+</Tabs>
+
+## Version compatibility
+
+| Logback version | Java runtime | Java build toolchain | SLF4J version |
+|-----------------|-------------|----------------------|---------------|
+| 1.5.x           | Java 11+    | Java 21              | 2.0.x         |
+| 1.4.x           | Java 8+     | Java 8               | 2.0.x         |
+| 1.2.x           | Java 7+     | Java 7               | 1.7.x         |
+
+<Note>
+The 1.5.x series is compiled with `--release 11`, meaning the `.class` files are compatible with Java 11 and later runtimes even though the build itself requires Java 21. You cannot run 1.5.x JARs on Java 8 or 10.
+</Note>
+
+Logback 1.5.x requires SLF4J 2.0.x. The two version lines are not binary-compatible with each other — mixing SLF4J 1.7.x with Logback 1.5.x will cause `NoSuchMethodError` at runtime.
+
+## License
+
+Logback is **dual-licensed**. You may choose either:
+
+- **EPL-2.0** — [Eclipse Public License 2.0](https://www.eclipse.org/legal/epl-v20.html)
+- **LGPL-2.1-only** — [GNU Lesser General Public License v2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html)
+
+This dual-license model is common in the SLF4J ecosystem. Most commercial and open-source projects use Logback under the LGPL-2.1, which permits use inside proprietary applications without requiring you to open-source your own code.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Add Logback to your project and write your first log message in under five minutes.
+  </Card>
+  <Card title="Architecture" icon="sitemap" href="/architecture">
+    Understand the logger hierarchy, the logging pipeline, and how all the pieces fit together.
+  </Card>
+</CardGroup>

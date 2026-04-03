@@ -1,0 +1,224 @@
+---
+title: "SiftingAppender"
+description: "Route log events to dynamically created child appenders based on MDC values or other discriminators using SiftingAppender."
+---
+
+`ch.qos.logback.classic.sift.SiftingAppender` is a meta-appender: instead of writing events to a fixed destination, it reads a **discriminating value** from each event and routes it to a matching child appender. If no child appender exists for a given value, one is created on-the-fly using the template inside the `<sift>` block. Child appenders that have not received any events for a configurable timeout are automatically stopped and removed.
+
+This makes `SiftingAppender` ideal for scenarios such as:
+
+- Writing a separate log file per user session (keyed on an MDC `userid` value)
+- Routing to different files per tenant in a multi-tenant application
+- Separating request logs by an HTTP session ID
+
+---
+
+## How it works
+
+<Steps>
+  <Step title="Event arrives">
+    A log event is dispatched to `SiftingAppender` by the normal logger hierarchy.
+  </Step>
+  <Step title="Discriminator extracts a value">
+    The configured `Discriminator` reads a value from the event — typically an MDC entry — and returns it as a string. If the value is absent, the `DefaultValue` is used.
+  </Step>
+  <Step title="Appender is located or created">
+    The appender tracker looks up a child appender keyed to the discriminating value. If none exists, a new appender is instantiated by interpreting the `<sift>` block as a Joran configuration sub-context, with the discriminating value available as a property.
+  </Step>
+  <Step title="Event is forwarded">
+    The event is dispatched to the child appender, which handles it like any normal appender.
+  </Step>
+  <Step title="Idle appenders are reaped">
+    Child appenders that have not processed an event within the `timeout` window are stopped and removed by the appender tracker.
+  </Step>
+</Steps>
+
+---
+
+## MDCBasedDiscriminator
+
+`ch.qos.logback.classic.sift.MDCBasedDiscriminator` is the default (and most common) discriminator. It reads the value of a named MDC key from the event. If the MDC key is not set for a given thread, the `DefaultValue` is returned instead.
+
+### Properties
+
+<ParamField body="Key" type="string" required>
+  The MDC key whose value determines which child appender receives the event.
+</ParamField>
+
+<ParamField body="DefaultValue" type="string" required>
+  The fallback value used when the MDC key is absent or null for the current thread.
+</ParamField>
+
+---
+
+## SiftingAppender properties
+
+<ParamField body="discriminator" type="Discriminator">
+  The discriminator component. Defaults to `MDCBasedDiscriminator` when the element is omitted or no class attribute is specified.
+</ParamField>
+
+<ParamField body="timeout" type="Duration" default="30 minutes">
+  How long a child appender may remain idle (no events received) before the appender tracker stops and removes it. Accepts a duration string such as `"30 minutes"`, `"1 hour"`, or `"2 days"`.
+</ParamField>
+
+<ParamField body="maxAppenderCount" type="int" default="Integer.MAX_VALUE">
+  The maximum number of simultaneously live child appenders. When the limit is reached, the least-recently-used appender is evicted. Useful to bound resource consumption when discriminating values are unbounded (e.g., random session IDs).
+</ParamField>
+
+---
+
+## Per-user log files example
+
+The following configuration creates a separate log file for each unique MDC `userid` value. This is the exact configuration from the Logback examples repository:
+
+```xml byUserid.xml
+<configuration>
+  <appender name="SIFT" class="ch.qos.logback.classic.sift.SiftingAppender">
+    <discriminator>
+      <Key>userid</Key>
+      <DefaultValue>unknown</DefaultValue>
+    </discriminator>
+    <sift>
+      <appender name="FILE-${userid}" class="ch.qos.logback.core.FileAppender">
+        <File>${userid}.log</File>
+        <Append>false</Append>
+        <layout class="ch.qos.logback.classic.PatternLayout">
+          <Pattern>%d [%thread] %level %mdc %logger{35} - %msg%n</Pattern>
+        </layout>
+      </appender>
+    </sift>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="SIFT" />
+  </root>
+</configuration>
+```
+
+Inside the `<sift>` block, the discriminating value (`userid` in this case) is available as a property using the `${userid}` substitution syntax. This means each child appender gets a unique name (`FILE-alice`, `FILE-bob`, etc.) and writes to a correspondingly named file (`alice.log`, `bob.log`, etc.).
+
+### Setting the MDC value in application code
+
+The application must populate the MDC key before logging:
+
+```java
+import org.slf4j.MDC;
+
+public class RequestHandler {
+    public void handle(String userId) {
+        MDC.put("userid", userId);
+        try {
+            logger.info("Handling request for user");
+            // ... business logic ...
+        } finally {
+            MDC.remove("userid");
+        }
+    }
+}
+```
+
+<Tip>
+  Always remove MDC values in a `finally` block. Threads are typically reused from a thread pool, so forgetting to clear the MDC causes the previous request's value to leak into the next request on the same thread.
+</Tip>
+
+---
+
+## Configuring the timeout
+
+By default, a child appender is removed after 30 minutes of inactivity. For long-lived sessions, increase the timeout. For high-churn environments (many short-lived sessions), decrease it to release file handles sooner:
+
+```xml
+<appender name="SIFT" class="ch.qos.logback.classic.sift.SiftingAppender">
+  <!-- Remove idle appenders after 10 minutes -->
+  <timeout>10 minutes</timeout>
+  <discriminator>
+    <Key>sessionId</Key>
+    <DefaultValue>NOSESSION</DefaultValue>
+  </discriminator>
+  <sift>
+    <appender name="FILE-${sessionId}" class="ch.qos.logback.core.FileAppender">
+      <file>logs/session-${sessionId}.log</file>
+      <encoder>
+        <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+      </encoder>
+    </appender>
+  </sift>
+</appender>
+```
+
+---
+
+## Bounding the number of child appenders
+
+If discriminating values are not bounded (e.g., one per HTTP request with a random ID), use `maxAppenderCount` to cap the number of simultaneously open appenders:
+
+```xml
+<appender name="SIFT" class="ch.qos.logback.classic.sift.SiftingAppender">
+  <timeout>5 minutes</timeout>
+  <maxAppenderCount>50</maxAppenderCount>
+  <discriminator>
+    <Key>requestId</Key>
+    <DefaultValue>NOREQUEST</DefaultValue>
+  </discriminator>
+  <sift>
+    <appender name="FILE-${requestId}" class="ch.qos.logback.core.FileAppender">
+      <file>logs/request-${requestId}.log</file>
+      <encoder>
+        <pattern>%d %-5level - %msg%n</pattern>
+      </encoder>
+    </appender>
+  </sift>
+</appender>
+```
+
+<Warning>
+  Each child appender opens a file handle (or other OS resource). If discriminating values change rapidly and `timeout` is long, you can exhaust the process's open-file-descriptor limit. Use `maxAppenderCount` and a short `timeout` together to keep resource usage bounded.
+</Warning>
+
+---
+
+## Using RollingFileAppender inside the sift block
+
+Child appenders inside `<sift>` can be any appender type, including `RollingFileAppender`:
+
+```xml
+<appender name="SIFT" class="ch.qos.logback.classic.sift.SiftingAppender">
+  <discriminator>
+    <Key>userid</Key>
+    <DefaultValue>unknown</DefaultValue>
+  </discriminator>
+  <sift>
+    <appender name="ROLLING-${userid}" class="ch.qos.logback.core.rolling.RollingFileAppender">
+      <file>logs/${userid}.log</file>
+      <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+        <fileNamePattern>logs/${userid}.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+        <maxHistory>7</maxHistory>
+      </rollingPolicy>
+      <encoder>
+        <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+      </encoder>
+    </appender>
+  </sift>
+</appender>
+```
+
+<Note>
+  The `<sift>` block is processed as a Joran sub-context each time a new child appender is created. This means property substitution (like `${userid}`) is evaluated fresh for each new discriminating value, giving each child appender its own correctly named file.
+</Note>
+
+---
+
+## Finalizing a session explicitly
+
+`SiftingAppender` watches for events marked with the `FINALIZE_SESSION` marker. When such an event is received, the corresponding child appender is scheduled for immediate removal after processing that event, regardless of the timeout setting:
+
+```java
+import ch.qos.logback.classic.ClassicConstants;
+import org.slf4j.Marker;
+import org.slf4j.MarkerFactory;
+
+Marker finalizeMarker = MarkerFactory.getMarker(ClassicConstants.FINALIZE_SESSION_MARKER);
+logger.info(finalizeMarker, "User session ended");
+```
+
+This allows the application to proactively release file handles for completed sessions rather than waiting for the idle timeout to expire.

@@ -1,0 +1,129 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Logback",
+  "projectDescription": "A reliable, fast, and flexible logging framework for Java that implements the SLF4J API with support for appenders, layouts, filters, and rich configuration via XML.",
+  "theme": "maple",
+  "primaryColor": "#ed9863",
+  "lightColor": "#f4cca1",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/overview",
+              "configuration/xml-syntax",
+              "configuration/variable-substitution",
+              "configuration/conditional"
+            ]
+          },
+          {
+            "group": "Appenders",
+            "pages": [
+              "appenders/overview",
+              "appenders/console-file",
+              "appenders/rolling-file",
+              "appenders/async-socket",
+              "appenders/sifting"
+            ]
+          },
+          {
+            "group": "Layouts & Encoders",
+            "pages": [
+              "layouts/pattern-layout",
+              "layouts/json-encoder",
+              "layouts/custom"
+            ]
+          },
+          {
+            "group": "Filters",
+            "pages": [
+              "filters/overview",
+              "filters/turbo-filters"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/mdc",
+              "advanced/jmx",
+              "advanced/migration-from-log4j"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core API",
+            "pages": [
+              "api/logger",
+              "api/logger-context",
+              "api/appender",
+              "api/encoder-layout"
+            ]
+          },
+          {
+            "group": "Extension Points",
+            "pages": [
+              "api/custom-appender",
+              "api/custom-filter",
+              "api/configurator-spi"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Native SLF4J implementation with no-overhead logging API",
+    "Flexible XML/Groovy/Java configuration via Joran framework",
+    "Rich rolling file appender with time-based and size-based policies",
+    "Turbo filters for high-performance pre-logger-level filtering",
+    "Mapped Diagnostic Context (MDC) for contextual logging",
+    "Async appender for non-blocking log delivery",
+    "Sifting appender to split logs by runtime discriminator",
+    "JSON encoder (JsonEncoder) for structured logging",
+    "Automatic configuration reload on file change",
+    "Built-in SMTP, Syslog, Socket, and JMS appenders"
+  ],
+  "publicApiSurface": [
+    "ch.qos.logback.classic.Logger",
+    "ch.qos.logback.classic.LoggerContext",
+    "ch.qos.logback.classic.Level",
+    "ch.qos.logback.classic.PatternLayout",
+    "ch.qos.logback.classic.encoder.PatternLayoutEncoder",
+    "ch.qos.logback.classic.encoder.JsonEncoder",
+    "ch.qos.logback.classic.AsyncAppender",
+    "ch.qos.logback.classic.filter.LevelFilter",
+    "ch.qos.logback.classic.filter.ThresholdFilter",
+    "ch.qos.logback.classic.turbo.TurboFilter",
+    "ch.qos.logback.classic.turbo.MDCFilter",
+    "ch.qos.logback.classic.turbo.DuplicateMessageFilter",
+    "ch.qos.logback.classic.joran.JoranConfigurator",
+    "ch.qos.logback.classic.spi.ILoggingEvent",
+    "ch.qos.logback.classic.spi.Configurator",
+    "ch.qos.logback.core.ConsoleAppender",
+    "ch.qos.logback.core.FileAppender",
+    "ch.qos.logback.core.rolling.RollingFileAppender",
+    "ch.qos.logback.core.rolling.TimeBasedRollingPolicy",
+    "ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy",
+    "ch.qos.logback.core.Appender",
+    "ch.qos.logback.core.AppenderBase",
+    "ch.qos.logback.core.Layout",
+    "ch.qos.logback.core.filter.Filter",
+    "ch.qos.logback.core.sift.SiftingAppenderBase"
+  ]
+}

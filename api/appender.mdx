@@ -1,0 +1,322 @@
+---
+title: 'Appender'
+description: 'API reference for the Appender interface and its base implementations — AppenderBase and UnsynchronizedAppenderBase.'
+---
+
+## Overview
+
+Appenders are responsible for delivering log events to their final destination: a file, the console, a remote server, a database, and so on. Logback provides three layers in the appender hierarchy:
+
+| Type | Package | Purpose |
+|---|---|---|
+| `Appender<E>` | `ch.qos.logback.core` | Interface — the minimum contract |
+| `AppenderBase<E>` | `ch.qos.logback.core` | Synchronized skeletal implementation |
+| `UnsynchronizedAppenderBase<E>` | `ch.qos.logback.core` | Unsynchronized skeletal implementation |
+
+The type parameter `E` is the event type. For logback-classic it is `ILoggingEvent`.
+
+---
+
+## `Appender<E>` interface
+
+```java
+package ch.qos.logback.core;
+
+public interface Appender<E> extends LifeCycle, ContextAware, FilterAttachable<E>
+```
+
+### `doAppend(E event)`
+
+```java
+void doAppend(E event) throws LogbackException
+```
+
+The entry point called by the logging framework to deliver an event. Implementations apply configured filters, format the event, and write it to the destination.
+
+<ParamField path="event" type="E" required>
+  The logging event to append. Must not be `null`.
+</ParamField>
+
+### `getName()`
+
+```java
+String getName()
+```
+
+<ResponseField name="return" type="String">
+  The appender name, or `null` if not set.
+</ResponseField>
+
+### `setName(String name)`
+
+```java
+void setName(String name)
+```
+
+Sets the appender name. The name is used to reference this appender in configuration and status messages.
+
+<ParamField path="name" type="String" required>
+  The name to assign. May be `null` to unset.
+</ParamField>
+
+Appender also inherits the following from its super-interfaces:
+
+- `start()` / `stop()` / `isStarted()` — from `LifeCycle`
+- `setContext(Context)` / `getContext()` — from `ContextAware`
+- `addFilter(Filter<E>)` / `getCopyOfAttachedFiltersList()` / `clearAllFilters()` — from `FilterAttachable<E>`
+
+---
+
+## `AppenderBase<E>`
+
+```java
+package ch.qos.logback.core;
+
+abstract public class AppenderBase<E> extends ContextAwareBase implements Appender<E>
+```
+
+A synchronized skeletal implementation. `doAppend` is `synchronized` on the appender instance, making it safe to call from multiple threads. Subclasses implement a single abstract method.
+
+### Lifecycle
+
+#### `start()`
+
+```java
+public void start()
+```
+
+Marks the appender as started (`started = true`). Call `super.start()` from your subclass after completing initialization.
+
+#### `stop()`
+
+```java
+public void stop()
+```
+
+Marks the appender as stopped (`started = false`).
+
+#### `isStarted()`
+
+```java
+public boolean isStarted()
+```
+
+<ResponseField name="return" type="boolean">
+  `true` if the appender has been started and not yet stopped.
+</ResponseField>
+
+### Dispatching
+
+#### `doAppend(E eventObject)`
+
+```java
+public synchronized void doAppend(E eventObject)
+```
+
+The synchronized dispatcher. It:
+
+1. Guards against re-entry (an appender cannot call itself).
+2. Rejects events if the appender is not started.
+3. Evaluates the filter chain; drops the event on `DENY`.
+4. Calls the abstract `append(E)` method.
+5. Catches and logs any exception thrown by `append`.
+
+<ParamField path="eventObject" type="E" required>
+  The event to dispatch.
+</ParamField>
+
+#### `append(E eventObject)` — abstract
+
+```java
+abstract protected void append(E eventObject)
+```
+
+The method subclasses must implement. At this point the event has already passed all filters. Write the event to the appender's destination here.
+
+<ParamField path="eventObject" type="E" required>
+  The filtered event ready for output.
+</ParamField>
+
+### Name
+
+#### `getName()` / `setName(String name)`
+
+```java
+public String getName()
+public void setName(String name)
+```
+
+<ParamField path="name" type="String">
+  The appender name used in configuration and status messages.
+</ParamField>
+
+### Filter management
+
+#### `addFilter(Filter<E> newFilter)`
+
+```java
+public void addFilter(Filter<E> newFilter)
+```
+
+Appends a filter to the filter chain.
+
+<ParamField path="newFilter" type="Filter<E>" required>
+  The filter to add.
+</ParamField>
+
+#### `getCopyOfAttachedFiltersList()`
+
+```java
+public List<Filter<E>> getCopyOfAttachedFiltersList()
+```
+
+<ResponseField name="return" type="List<Filter<E>>">
+  A snapshot copy of the current filter list.
+</ResponseField>
+
+#### `clearAllFilters()`
+
+```java
+public void clearAllFilters()
+```
+
+Removes all filters from the filter chain.
+
+#### `getFilterChainDecision(E event)`
+
+```java
+public FilterReply getFilterChainDecision(E event)
+```
+
+Evaluates all filters in the chain and returns the aggregate decision.
+
+<ParamField path="event" type="E" required>
+  The event to evaluate.
+</ParamField>
+
+<ResponseField name="return" type="FilterReply">
+  `ACCEPT`, `NEUTRAL`, or `DENY`.
+</ResponseField>
+
+### Status reporting
+
+Inherited from `ContextAwareBase`:
+
+```java
+public void addInfo(String msg)
+public void addWarn(String msg)
+public void addError(String msg)
+public void addError(String msg, Throwable ex)
+```
+
+These methods add status objects to the context's `StatusManager`, enabling internal diagnostic messages without interfering with application logging.
+
+---
+
+## `UnsynchronizedAppenderBase<E>`
+
+```java
+package ch.qos.logback.core;
+
+abstract public class UnsynchronizedAppenderBase<E> extends ContextAwareBase implements Appender<E>
+```
+
+Identical in contract to `AppenderBase<E>` but `doAppend` is **not synchronized**. Subclasses must handle their own thread safety. This is the preferred base class for high-throughput appenders (including `AsyncAppenderBase`).
+
+Instead of coarse `synchronized` locking, `UnsynchronizedAppenderBase` uses a re-entry guard to prevent recursive calls from within `append`. As of 1.5.21, the guard strategy is pluggable via `buildReentryGuard()`.
+
+### Key differences from `AppenderBase`
+
+| Aspect | `AppenderBase` | `UnsynchronizedAppenderBase` |
+|---|---|---|
+| `doAppend` synchronization | `synchronized` (instance lock) | None — use a re-entry guard only |
+| Thread safety | Provided automatically | Subclass responsibility |
+| Suitable for | Low-to-medium throughput | High-throughput, async contexts |
+
+The public API (`start`, `stop`, `isStarted`, `addFilter`, `clearAllFilters`, `getCopyOfAttachedFiltersList`, `getFilterChainDecision`, `getName`, `setName`) is identical to `AppenderBase`.
+
+---
+
+## `AsyncAppenderBase<E>`
+
+```java
+package ch.qos.logback.core;
+
+public class AsyncAppenderBase<E> extends UnsynchronizedAppenderBase<E>
+    implements AppenderAttachable<E>
+```
+
+Buffers events in a `BlockingQueue` and dispatches them on a dedicated worker thread. `AsyncAppenderBase` wraps exactly one delegate appender.
+
+### Configuration properties
+
+<ParamField path="queueSize" type="int" default="256">
+  The capacity of the internal `ArrayBlockingQueue`. Larger queues reduce the risk of dropping events under burst traffic.
+</ParamField>
+
+<ParamField path="discardingThreshold" type="int">
+  When the remaining queue capacity falls below this value, TRACE, DEBUG, and INFO events are discarded to protect the queue from overflowing. Defaults to `queueSize / 5`.
+</ParamField>
+
+<ParamField path="maxFlushTime" type="int" default="1000">
+  Maximum time in milliseconds to wait for the worker thread to drain the queue on `stop()`. Events remaining after this timeout may be lost.
+</ParamField>
+
+<ParamField path="neverBlock" type="boolean" default="false">
+  When `true`, `offer` is used instead of `put` when placing events on the queue. Events are dropped immediately if the queue is full rather than blocking the calling thread.
+</ParamField>
+
+### Runtime inspection
+
+```java
+public int getNumberOfElementsInQueue()   // current queue depth
+public int getRemainingCapacity()         // remaining queue capacity
+public boolean isQueueBelowDiscardingThreshold()
+```
+
+---
+
+## Example usage
+
+### Checking appender state and adding a filter
+
+```java
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.core.Appender;
+import ch.qos.logback.core.filter.EvaluatorFilter;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import org.slf4j.LoggerFactory;
+
+LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+Logger rootLogger = context.getLogger(Logger.ROOT_LOGGER_NAME);
+
+// Iterate over appenders attached to root
+java.util.Iterator<Appender<ILoggingEvent>> it = rootLogger.iteratorForAppenders();
+while (it.hasNext()) {
+    Appender<ILoggingEvent> appender = it.next();
+    System.out.println(appender.getName() + " started=" + appender.isStarted());
+}
+```
+
+### Writing a custom appender
+
+```java
+import ch.qos.logback.core.AppenderBase;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import java.util.ArrayList;
+import java.util.List;
+
+public class ListAppender extends AppenderBase<ILoggingEvent> {
+
+    public final List<ILoggingEvent> list = new ArrayList<>();
+
+    @Override
+    protected void append(ILoggingEvent event) {
+        // prepareForDeferredProcessing() must be called before storing
+        // the event for use outside the logging call stack
+        event.prepareForDeferredProcessing();
+        list.add(event);
+    }
+}
+```

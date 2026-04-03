@@ -1,0 +1,407 @@
+---
+title: "AsyncAppender, SocketAppender, SyslogAppender, and SMTPAppender"
+description: "Decouple logging from application threads with AsyncAppender, and send events to remote destinations using SocketAppender, SyslogAppender, and SMTPAppender."
+---
+
+Beyond writing to local files, Logback provides appenders that send events off-machine or that decouple event processing from the calling thread. This page covers `AsyncAppender`, `SocketAppender` (and its SSL variant), `SyslogAppender`, and `SMTPAppender`.
+
+---
+
+## AsyncAppender
+
+`ch.qos.logback.classic.AsyncAppender` wraps a single downstream appender and dispatches events asynchronously. The calling application thread puts the event into a bounded `java.util.concurrent.BlockingQueue`; a dedicated worker thread drains that queue and forwards events to the wrapped appender. The calling thread returns immediately — it does not wait for the write to complete.
+
+<Note>
+  `AsyncAppender` accepts exactly one child appender. Attaching a second appender raises a warning and is ignored.
+</Note>
+
+### How it handles a full queue
+
+When the blocking queue is nearly full (remaining capacity falls below `discardingThreshold`), Logback treats events of level `TRACE`, `DEBUG`, and `INFO` as discardable and silently drops them to protect application throughput. Events at `WARN` and `ERROR` are never discarded by this mechanism.
+
+If `neverBlock` is `false` (the default) and the queue is completely full, the calling thread **blocks** until space becomes available. Set `neverBlock=true` to drop events instead of blocking.
+
+### Configuration properties
+
+<ParamField body="queueSize" type="int" default="256">
+  Capacity of the internal `BlockingQueue`. A larger queue absorbs longer bursts at the cost of more heap memory. Each entry holds one `ILoggingEvent`.
+</ParamField>
+
+<ParamField body="discardingThreshold" type="int" default="queueSize / 5">
+  When the number of remaining slots falls below this value, `TRACE`, `DEBUG`, and `INFO` events are discarded. Default is 20% of `queueSize`. Set to `0` to disable discarding entirely (all levels are kept until the queue is full).
+</ParamField>
+
+<ParamField body="includeCallerData" type="boolean" default="false">
+  By default, the caller's stack trace data (class name, method, line number) is not extracted to avoid the overhead of a stack trace walk. Set to `true` to include caller data in async-dispatched events.
+</ParamField>
+
+<ParamField body="maxFlushTime" type="int" default="1000">
+  Maximum time in milliseconds to wait for the worker thread to flush remaining queued events when the appender is stopped (e.g., on JVM shutdown). Events still in the queue after this timeout are discarded and a warning is logged.
+</ParamField>
+
+<ParamField body="neverBlock" type="boolean" default="false">
+  When `false`, a full queue causes the calling thread to block. When `true`, events are offered to the queue with no wait; if the queue is full the event is dropped silently.
+</ParamField>
+
+### Wrapping a FileAppender
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-async.xml
+<configuration>
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>myapp.log</file>
+    <encoder>
+      <pattern>%logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+    <appender-ref ref="FILE" />
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="ASYNC" />
+  </root>
+</configuration>
+```
+
+### Wrapping a RollingFileAppender
+
+A more typical production configuration pairs `AsyncAppender` with `RollingFileAppender`:
+
+```xml
+<configuration>
+
+  <appender name="ROLLING" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>app.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+      <fileNamePattern>app.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+      <maxHistory>30</maxHistory>
+      <totalSizeCap>3GB</totalSizeCap>
+    </rollingPolicy>
+    <encoder>
+      <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="ASYNC" class="ch.qos.logback.classic.AsyncAppender">
+    <queueSize>512</queueSize>
+    <discardingThreshold>0</discardingThreshold>
+    <maxFlushTime>5000</maxFlushTime>
+    <appender-ref ref="ROLLING" />
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="ASYNC" />
+  </root>
+
+</configuration>
+```
+
+<Tip>
+  Setting `discardingThreshold` to `0` prevents any events from being silently dropped due to queue pressure. Only use this if your downstream appender is fast enough to keep up with your log volume.
+</Tip>
+
+---
+
+## SocketAppender
+
+`ch.qos.logback.classic.net.SocketAppender` serializes `ILoggingEvent` objects and transmits them over a plain TCP socket to a remote log server, typically a `SimpleSocketServer` or a `ServerSocketReceiver`.
+
+The appender maintains a persistent connection and reconnects automatically after a configurable delay if the connection is lost. Events are buffered in a `BlockingDeque` while the connection is re-establishing.
+
+### Configuration properties
+
+<ParamField body="remoteHost" type="string" required>
+  Hostname or IP address of the remote log server.
+</ParamField>
+
+<ParamField body="port" type="int" default="4560">
+  TCP port on the remote server.
+</ParamField>
+
+<ParamField body="reconnectionDelay" type="Duration" default="30 seconds">
+  How long to wait before attempting to reconnect after a connection failure. Accepts a duration string such as `"30 seconds"` or `"1 minute"`.
+</ParamField>
+
+<ParamField body="queueSize" type="int" default="128">
+  Size of the internal deque that buffers events while the socket is reconnecting.
+</ParamField>
+
+<ParamField body="eventDelayLimit" type="Duration" default="100 milliseconds">
+  Maximum time the calling thread waits to insert an event into the queue if it is full. Events that cannot be inserted within this limit are dropped.
+</ParamField>
+
+<ParamField body="includeCallerData" type="boolean" default="false">
+  Attach caller stack trace data to each event before serialization.
+</ParamField>
+
+### Example
+
+```xml
+<configuration>
+
+  <appender name="SOCKET" class="ch.qos.logback.classic.net.SocketAppender">
+    <remoteHost>logserver.example.com</remoteHost>
+    <port>4560</port>
+    <reconnectionDelay>30 seconds</reconnectionDelay>
+    <includeCallerData>false</includeCallerData>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="SOCKET" />
+  </root>
+
+</configuration>
+```
+
+### SSLSocketAppender
+
+`ch.qos.logback.classic.net.SSLSocketAppender` is a drop-in replacement for `SocketAppender` that wraps the connection with SSL/TLS. It accepts an `<ssl>` child element for key store, trust store, and protocol configuration:
+
+```xml
+<appender name="SSL_SOCKET" class="ch.qos.logback.classic.net.SSLSocketAppender">
+  <remoteHost>logserver.example.com</remoteHost>
+  <port>6000</port>
+  <reconnectionDelay>30 seconds</reconnectionDelay>
+  <ssl>
+    <trustStore>
+      <location>classpath:truststore.jks</location>
+      <password>changeit</password>
+    </trustStore>
+  </ssl>
+</appender>
+```
+
+<Warning>
+  `SocketAppender` uses Java serialization to transmit events. Ensure that the receiver (e.g., `SimpleSocketServer`) runs the same version of Logback as the sender, or deserialization will fail.
+</Warning>
+
+---
+
+## SyslogAppender
+
+`ch.qos.logback.classic.net.SyslogAppender` sends events to a remote syslog daemon using UDP. Logback maps its log levels to standard syslog severity codes:
+
+| Logback level | Syslog severity |
+|---------------|-----------------|
+| `ERROR`       | `ERROR` (3)     |
+| `WARN`        | `WARNING` (4)   |
+| `INFO`        | `INFO` (6)      |
+| `DEBUG`       | `DEBUG` (7)     |
+| `TRACE`       | `DEBUG` (7)     |
+
+Stack trace lines are sent as separate syslog messages following the primary event message.
+
+### Configuration properties
+
+<ParamField body="syslogHost" type="string" required>
+  Hostname or IP address of the syslog daemon.
+</ParamField>
+
+<ParamField body="port" type="int" default="514">
+  UDP port of the syslog daemon. The standard syslog port is 514.
+</ParamField>
+
+<ParamField body="facility" type="string" required>
+  The syslog facility. Valid values include `KERN`, `USER`, `MAIL`, `DAEMON`, `AUTH`, `SYSLOG`, `LPR`, `NEWS`, `UUCP`, `CRON`, `LOCAL0` through `LOCAL7`.
+</ParamField>
+
+<ParamField body="suffixPattern" type="string" default="[%thread] %logger %msg">
+  A pattern string for the non-standardized part of the syslog message that follows the RFC 3164 header. Supports the same conversion words as `PatternLayout`.
+</ParamField>
+
+<ParamField body="stackTracePattern" type="string" default="\t">
+  Pattern for stack trace lines sent after the primary message.
+</ParamField>
+
+<ParamField body="throwableExcluded" type="boolean" default="false">
+  When `true`, stack trace data is not sent to the syslog daemon at all.
+</ParamField>
+
+<ParamField body="maxMessageSize" type="int" default="system datagram size (≤ 65000)">
+  Maximum syslog message size in bytes. Messages longer than this are truncated.
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-syslog.xml
+<configuration>
+
+  <appender name="SYSLOG" class="ch.qos.logback.classic.net.SyslogAppender">
+    <syslogHost>${syslogHost}</syslogHost>
+    <facility>${facility}</facility>
+    <suffixPattern>%-4relative [%thread] %-5level - %msg</suffixPattern>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="SYSLOG" />
+  </root>
+</configuration>
+```
+
+A self-contained example with literal values:
+
+```xml
+<appender name="SYSLOG" class="ch.qos.logback.classic.net.SyslogAppender">
+  <syslogHost>syslog.example.com</syslogHost>
+  <port>514</port>
+  <facility>LOCAL0</facility>
+  <suffixPattern>[%thread] %-5level %logger - %msg</suffixPattern>
+</appender>
+```
+
+---
+
+## SMTPAppender
+
+`ch.qos.logback.classic.net.SMTPAppender` accumulates events in a cyclic buffer and sends an email when a **triggering event** occurs. By default, triggering happens on any event at level `ERROR` or above (via `OnErrorEvaluator`). The email body contains the buffered events that led up to the trigger.
+
+<Note>
+  `SMTPAppender` requires the `jakarta.mail` library (or `javax.mail` on older versions) on the classpath.
+</Note>
+
+### Configuration properties
+
+<ParamField body="SMTPHost" type="string" required>
+  Hostname of the outbound SMTP server.
+</ParamField>
+
+<ParamField body="SMTPPort" type="int" default="25">
+  Port of the SMTP server.
+</ParamField>
+
+<ParamField body="to" type="string" required>
+  Recipient email address. Repeat the `<to>` element for multiple recipients.
+</ParamField>
+
+<ParamField body="from" type="string" required>
+  Sender address used in the `From:` header.
+</ParamField>
+
+<ParamField body="subject" type="string" default="%logger{20} - %m">
+  Email subject line. Supports pattern layout conversion words evaluated against the triggering event.
+</ParamField>
+
+<ParamField body="bufferSize" type="int" default="512">
+  Number of events to keep in the cyclic buffer. The buffer is included in the email body when the trigger fires.
+</ParamField>
+
+<ParamField body="username" type="string">
+  SMTP authentication username.
+</ParamField>
+
+<ParamField body="password" type="string">
+  SMTP authentication password.
+</ParamField>
+
+<ParamField body="STARTTLS" type="boolean" default="false">
+  Enable STARTTLS encryption on the SMTP connection.
+</ParamField>
+
+<ParamField body="SSL" type="boolean" default="false">
+  Use SSL/TLS (SMTPS) for the entire SMTP connection.
+</ParamField>
+
+<ParamField body="includeCallerData" type="boolean" default="false">
+  Include caller stack trace information in buffered events.
+</ParamField>
+
+<ParamField body="asynchronousSending" type="boolean" default="true">
+  Send emails asynchronously on a separate thread. Disable to send synchronously (blocks the calling thread until the email is delivered).
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-SMTP.xml
+<configuration>
+
+  <appender name="SMTP" class="ch.qos.logback.classic.net.SMTPAppender">
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %class - %msg%n</pattern>
+    </encoder>
+    <from>sender_email@host.ch</from>
+    <SMTPHost>mail.host.ch</SMTPHost>
+
+    <subject>Last Event: %-10logger %nopex</subject>
+
+    <to>recipient_email@host.ch</to>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="SMTP" />
+  </root>
+</configuration>
+```
+
+### Authenticated SMTP with TLS
+
+```xml
+<appender name="SMTP" class="ch.qos.logback.classic.net.SMTPAppender">
+  <SMTPHost>smtp.example.com</SMTPHost>
+  <SMTPPort>587</SMTPPort>
+  <STARTTLS>true</STARTTLS>
+  <username>alerts@example.com</username>
+  <password>secret</password>
+  <from>alerts@example.com</from>
+  <to>oncall@example.com</to>
+  <subject>Application error: %logger{20} - %m</subject>
+  <bufferSize>20</bufferSize>
+  <encoder>
+    <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+<Warning>
+  Storing SMTP credentials in `logback.xml` is not recommended for production. Use environment variable substitution (`${SMTP_PASSWORD}`) or externalise credentials via a property file to keep secrets out of version control.
+</Warning>
+
+### Custom triggering with EventEvaluator
+
+By default, `SMTPAppender` fires on any ERROR event using `OnErrorEvaluator`. You can replace this with a custom `EventEvaluatorBase<ILoggingEvent>` subclass — for example, to fire only on specific markers or after a threshold number of errors:
+
+```xml
+<appender name="SMTP" class="ch.qos.logback.classic.net.SMTPAppender">
+  <!-- Use the built-in evaluator explicitly (this is also the default) -->
+  <evaluator class="ch.qos.logback.classic.boolex.OnErrorEvaluator" />
+  <SMTPHost>smtp.example.com</SMTPHost>
+  <to>oncall@example.com</to>
+  <from>app@example.com</from>
+  <subject>Application error: %logger - %m</subject>
+  <encoder>
+    <pattern>%d %-5level %logger - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+To implement a custom evaluator, extend `EventEvaluatorBase<ILoggingEvent>`:
+
+```java
+package com.example;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.boolex.EvaluationException;
+import ch.qos.logback.core.boolex.EventEvaluatorBase;
+
+public class MarkerAndErrorEvaluator extends EventEvaluatorBase<ILoggingEvent> {
+    @Override
+    public boolean evaluate(ILoggingEvent event) throws EvaluationException {
+        return event.getLevel().isGreaterOrEqual(ch.qos.logback.classic.Level.ERROR)
+            && event.getMarkerList() != null
+            && event.getMarkerList().stream()
+                   .anyMatch(m -> "ALERT".equals(m.getName()));
+    }
+}
+```
+
+Then reference it in XML:
+
+```xml
+<evaluator class="com.example.MarkerAndErrorEvaluator" />
+```

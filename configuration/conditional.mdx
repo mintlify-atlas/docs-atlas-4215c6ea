@@ -1,0 +1,277 @@
+---
+title: "Conditional configuration"
+description: "Use if/then/else blocks to apply different Logback settings depending on the environment, hostname, or any Java expression."
+---
+
+Logback supports conditional configuration through `<if>`, `<then>`, and `<else>` elements. This lets you write a single configuration file that behaves differently in development, staging, and production without maintaining separate files.
+
+## Prerequisites: Janino
+
+Conditional processing requires the [Janino](https://janino-compiler.github.io/janino/) library on the classpath. Janino is a fast embedded Java compiler that evaluates the condition expressions at configuration time.
+
+<Tabs>
+  <Tab title="Maven">
+    ```xml pom.xml
+    <dependency>
+      <groupId>org.codehaus.janino</groupId>
+      <artifactId>janino</artifactId>
+      <version>3.1.12</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Gradle">
+    ```groovy build.gradle
+    implementation 'org.codehaus.janino:janino:3.1.12'
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  If Janino is not on the classpath, Logback skips `<if>` blocks silently and logs a warning to the status manager. Your configuration will load, but none of the conditional sections will be applied.
+</Warning>
+
+## Basic syntax
+
+```xml
+<if condition='JAVA_EXPRESSION'>
+  <then>
+    <!-- applied when the condition is true -->
+  </then>
+  <else>
+    <!-- applied when the condition is false (optional) -->
+  </else>
+</if>
+```
+
+The `condition` attribute is a Java boolean expression. Single quotes are used because the expression often contains double-quoted string literals.
+
+`<else>` is optional. You can use `<if>` with only a `<then>` block.
+
+## Checking system properties
+
+Use the `property(String name)` helper to read a property value. The helper searches local properties, context properties, Java system properties, and OS environment variables — the same [lookup order](/configuration/variable-substitution#substitution-lookup-order) as `${...}` substitution.
+
+### `property().equals()`
+
+Add a console appender only when running on a specific host:
+
+```xml conditionalConsoleApp_ELSE.xml
+<configuration>
+
+  <if condition='property("HOSTNAME").equals("XYZ87")'>
+    <then>
+
+      <appender name="CON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+          <pattern>%d %-5level %logger{35} - %msg %n</pattern>
+        </encoder>
+      </appender>
+      <root>
+        <appender-ref ref="CON" />
+      </root>
+
+    </then>
+    <else>
+
+      <appender name="LIST" class="ch.qos.logback.core.read.ListAppender"/>
+      <root>
+        <appender-ref ref="LIST" />
+      </root>
+
+    </else>
+  </if>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${randomOutputDir}/conditional.log</file>
+    <encoder>
+      <pattern>%d %-5level %logger{35} - %msg %n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="ERROR">
+     <appender-ref ref="FILE" />
+  </root>
+
+</configuration>
+```
+
+### `property().contains()`
+
+Match a partial string, such as any hostname in a given data centre:
+
+```xml conditionalConsoleApp.xml
+<configuration>
+
+  <appender name="FILE" class="ch.qos.logback.core.FileAppender">
+    <file>${randomOutputDir}/conditional.log</file>
+    <encoder>
+      <pattern>%d %-5level %logger{35} - %msg %n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="ERROR">
+     <appender-ref ref="FILE" />
+  </root>
+
+  <if condition='property("HOSTNAME").contains("${aHost}")'>
+    <then>
+      <appender name="CON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+          <pattern>%d %-5level %logger{35} - %msg %n</pattern>
+        </encoder>
+      </appender>
+      <root>
+        <appender-ref ref="CON" />
+      </root>
+    </then>
+  </if>
+
+</configuration>
+```
+
+<Note>
+  Variable substitution (`${aHost}`) is applied to the `condition` string before Janino evaluates it. You can mix both mechanisms freely.
+</Note>
+
+## `isDefined()` and `isNull()` helpers
+
+These two helper functions are designed for conditional checks and are cleaner than calling `property()` with equality checks.
+
+### `isDefined(String name)`
+
+Returns `true` if the named property exists and has a non-null value in any scope. Use it to enable optional configuration sections that are activated by setting a property:
+
+```xml logback_1673.xml
+<configuration debug="false">
+
+    <appender name="LIST" class="ch.qos.logback.core.read.ListAppender"/>
+
+    <!-- Uncomment this property if you need the extra appender -->
+    <!-- property name="EXTRA" value="ON" /> -->
+    <if condition='isDefined("EXTRA")'>
+        <then>
+            <appender name="EXTRA_APPENDER" class="ch.qos.logback.core.rolling.RollingFileAppender">
+                <!-- rolling file configuration -->
+            </appender>
+        </then>
+    </if>
+
+    <root level="INFO">
+        <appender-ref ref="LIST"/>
+        <if condition='isDefined("EXTRA")'>
+            <then>
+                <appender-ref ref="EXTRA_APPENDER"/>
+            </then>
+        </if>
+    </root>
+</configuration>
+```
+
+Activate the extra appender at runtime by setting the system property:
+
+```bash
+java -DEXTRA=ON com.example.Main
+```
+
+### `isNull(String name)`
+
+Returns `true` if the named property does not exist or has a null value. Useful for setting defaults when a property is not provided:
+
+```xml ifSystem.xml
+<configuration>
+
+  <if condition='isNull("sysKey")'>
+    <then>
+      <property scope="context" name="dynaKey" value="dynaVal"/>
+    </then>
+  </if>
+
+</configuration>
+```
+
+### Combining helpers
+
+You can combine `isDefined`, `isNull`, and `property` with standard Java boolean operators:
+
+```xml
+<if condition='isDefined("LOG_DIR") &amp;&amp; !property("ENV").equals("test")'>
+  <then>
+    <!-- production file appender -->
+  </then>
+</if>
+```
+
+<Warning>
+  XML requires `&amp;` for `&` and `&lt;` for `<` inside attribute values. Write `&&` as `&amp;&amp;` and `<` as `&lt;` in condition expressions.
+</Warning>
+
+## Using `isDefined` with included files
+
+Conditionals are useful for guarding `<include>` directives so that missing files do not cause configuration errors:
+
+```xml includeWithVariableAndConditional.xml
+<configuration>
+
+  <variable scope="system" name="JO_PREFIX" value="src/test/blackboxInput/joran"/>
+
+  <if condition='isDefined("JO_PREFIX")'>
+    <then>
+      <include file="${JO_PREFIX}/conditional/includedFile.xml"/>
+    </then>
+  </if>
+
+</configuration>
+```
+
+## Where `<if>` can appear
+
+`<if>` blocks can appear at the top level of `<configuration>`, and also inside other top-level elements such as `<root>`:
+
+```xml
+<configuration>
+
+  <!-- Top-level: conditionally define an appender -->
+  <if condition='property("ENV").equals("production")'>
+    <then>
+      <appender name="PROD_APPENDER" class="ch.qos.logback.core.FileAppender">
+        <file>/var/log/myApp.log</file>
+        <encoder>
+          <pattern>%d %-5level %logger{35} - %msg%n</pattern>
+        </encoder>
+      </appender>
+    </then>
+  </if>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d %-5level %logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <!-- Inside <root>: conditionally attach the appender -->
+  <root level="INFO">
+    <appender-ref ref="STDOUT"/>
+    <if condition='property("ENV").equals("production")'>
+      <then>
+        <appender-ref ref="PROD_APPENDER"/>
+      </then>
+    </if>
+  </root>
+
+</configuration>
+```
+
+<Note>
+  Logback's sanity checker warns if `<if>` is nested inside second-phase elements where it cannot be evaluated. Check the status output if a conditional block appears to be ignored.
+</Note>
+
+## Quick reference
+
+| Expression | Returns `true` when |
+| ---------- | ------------------- |
+| `property("KEY").equals("value")` | The property `KEY` equals `"value"` exactly. |
+| `property("KEY").contains("substr")` | The property `KEY` contains the substring. |
+| `isDefined("KEY")` | The property `KEY` exists in any scope. |
+| `isNull("KEY")` | The property `KEY` does not exist or is null. |
+| `!isDefined("KEY")` | The property `KEY` is not defined. |
+| `isDefined("A") &amp;&amp; isDefined("B")` | Both `A` and `B` are defined. |

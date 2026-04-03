@@ -1,0 +1,287 @@
+---
+title: 'Custom layouts and converters'
+description: 'Write a custom Layout by extending LayoutBase, or add a new conversion word to PatternLayout by extending ClassicConverter.'
+---
+
+There are two extension points for customizing log output in logback:
+
+<CardGroup cols={2}>
+  <Card title="Custom Layout" icon="layout">
+    Full control over the output format. Implement `doLayout(ILoggingEvent)` to build the output string from scratch. Best when the format is fundamentally different from a pattern string.
+  </Card>
+  <Card title="Custom Converter" icon="code">
+    Add a new `%word` conversion to `PatternLayout`. Extend `ClassicConverter` and register it with `<conversionRule>`. Best when you want one new field inside an otherwise standard pattern.
+  </Card>
+</CardGroup>
+
+## Custom Layout
+
+### When to use
+
+Use a custom `Layout` when:
+- The output structure cannot be expressed as a pattern string (e.g., XML, CSV, a proprietary wire format).
+- You need to access event fields not exposed by any built-in conversion word.
+- You want to avoid the overhead of pattern parsing entirely.
+
+### Implementing LayoutBase
+
+Extend `ch.qos.logback.core.LayoutBase<ILoggingEvent>` and implement the single abstract method `doLayout`. The `LayoutBase` superclass handles the `started` lifecycle flag, context wiring, and the file header/footer methods.
+
+The following example is taken directly from the logback source examples (`chapters.layouts.MySampleLayout`):
+
+```java
+package chapters.layouts;
+
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.CoreConstants;
+import ch.qos.logback.core.LayoutBase;
+
+public class MySampleLayout extends LayoutBase<ILoggingEvent> {
+
+    public String doLayout(ILoggingEvent event) {
+        StringBuilder sbuf = new StringBuilder(128);
+        sbuf.append(event.getTimeStamp() - event.getLoggerContextVO().getBirthTime());
+        sbuf.append(" ");
+        sbuf.append(event.getLevel());
+        sbuf.append(" [");
+        sbuf.append(event.getThreadName());
+        sbuf.append("] ");
+        sbuf.append(event.getLoggerName());
+        sbuf.append(" - ");
+        sbuf.append(event.getFormattedMessage());
+        sbuf.append(CoreConstants.LINE_SEPARATOR);
+        return sbuf.toString();
+    }
+}
+```
+
+**Sample output:**
+```
+0 DEBUG [main] chapters.layouts.SampleLogging - Everything is going well
+```
+
+The first field is milliseconds since the logger context started, not wall-clock time.
+
+### Adding configurable properties
+
+Expose setter methods on your layout class — logback's XML configuration will call them automatically. The next example (`MySampleLayout2`) adds a `prefix` string and a `printThreadName` toggle:
+
+```java
+public class MySampleLayout2 extends LayoutBase<ILoggingEvent> {
+
+    String prefix = null;
+    boolean printThreadName = true;
+
+    public void setPrefix(String prefix) {
+        this.prefix = prefix;
+    }
+
+    public void setPrintThreadName(boolean printThreadName) {
+        this.printThreadName = printThreadName;
+    }
+
+    public String doLayout(ILoggingEvent event) {
+        StringBuilder sbuf = new StringBuilder(128);
+        if (prefix != null) {
+            sbuf.append(prefix + ": ");
+        }
+        sbuf.append(event.getTimeStamp() - event.getLoggerContextVO().getBirthTime());
+        sbuf.append(" ");
+        sbuf.append(event.getLevel());
+        if (printThreadName) {
+            sbuf.append(" [");
+            sbuf.append(event.getThreadName());
+            sbuf.append("] ");
+        } else {
+            sbuf.append(" ");
+        }
+        sbuf.append(event.getLoggerName());
+        sbuf.append(" - ");
+        sbuf.append(event.getFormattedMessage());
+        sbuf.append(CoreConstants.LINE_SEPARATOR);
+        return sbuf.toString();
+    }
+}
+```
+
+### Configuring a custom Layout in logback.xml
+
+Because `PatternLayoutEncoder` creates its own `PatternLayout` internally, you must use `LayoutWrappingEncoder` when plugging in a custom layout:
+
+<Tabs>
+  <Tab title="Basic (MySampleLayout)">
+    ```xml
+    <!-- sampleLayoutConfig.xml -->
+    <configuration debug="true">
+      <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+          <layout class="chapters.layouts.MySampleLayout" />
+        </encoder>
+      </appender>
+
+      <root level="DEBUG">
+        <appender-ref ref="STDOUT" />
+      </root>
+    </configuration>
+    ```
+  </Tab>
+  <Tab title="With properties (MySampleLayout2)">
+    ```xml
+    <!-- sampleLayoutConfig2.xml -->
+    <configuration>
+      <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+          <layout class="chapters.layouts.MySampleLayout2">
+            <prefix>MyPrefix</prefix>
+            <printThreadName>false</printThreadName>
+          </layout>
+        </encoder>
+      </appender>
+
+      <root level="debug">
+        <appender-ref ref="STDOUT" />
+      </root>
+    </configuration>
+    ```
+  </Tab>
+</Tabs>
+
+### The Layout interface contract
+
+| Method | Description |
+|---|---|
+| `doLayout(E event)` | **Required.** Convert the event to a string. Called for every log event. |
+| `getFileHeader()` | Optional text written once at the start of a log file. |
+| `getPresentationHeader()` | Optional text written after the file header. |
+| `getPresentationFooter()` | Optional text written before the file footer. |
+| `getFileFooter()` | Optional text written once at the end of a log file. |
+| `getContentType()` | MIME type of the output. `LayoutBase` returns `"text/plain"`. |
+
+`LayoutBase` provides no-op implementations of all optional methods. Override only what you need.
+
+<Note>
+  Always append `CoreConstants.LINE_SEPARATOR` (not `"\n"`) at the end of `doLayout`. It resolves to the platform-specific separator at runtime.
+</Note>
+
+---
+
+## Custom PatternLayout converter
+
+### When to use
+
+Use a custom converter when you want to add a new `%word` to an otherwise standard pattern. This is preferable to a full custom layout when:
+- Your output is mostly standard (timestamp, level, logger, message) with one additional field.
+- You want the flexibility of format modifiers (padding, truncation) for your new word.
+- You want to combine your word with ANSI color converters.
+
+### Implementing ClassicConverter
+
+Extend `ch.qos.logback.classic.pattern.ClassicConverter` and implement `convert(ILoggingEvent)`. The following example (`MySampleConverter`) outputs nanoseconds elapsed since the converter was instantiated:
+
+```java
+package chapters.layouts;
+
+import ch.qos.logback.classic.pattern.ClassicConverter;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+
+public class MySampleConverter extends ClassicConverter {
+
+    long start = System.nanoTime();
+
+    @Override
+    public String convert(ILoggingEvent event) {
+        long nowInNanos = System.nanoTime();
+        return Long.toString(nowInNanos - start);
+    }
+}
+```
+
+`ClassicConverter` extends `DynamicConverter<ILoggingEvent>`, which provides:
+- `getFirstOption()` — returns the first `{option}` string from the pattern (e.g., `{36}` in `%logger{36}`).
+- `getOptionList()` — returns all `{option1, option2, ...}` values.
+- Lifecycle methods `start()` and `stop()` that you can override for initialization and cleanup.
+
+### Registering with `<conversionRule>`
+
+Declare the mapping from conversion word to converter class using `<conversionRule>` in `logback.xml`. The element must appear before any `<appender>` that uses the word.
+
+```xml
+<!-- mySampleConverterConfig.xml -->
+<configuration>
+
+  <conversionRule conversionWord="nano"
+                  converterClass="chapters.layouts.MySampleConverter" />
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%-6nano [%thread] %level - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+The `%-6nano` token uses the standard format modifier syntax — the `MySampleConverter.convert()` return value is left-aligned in a 6-character field.
+
+**Sample output:**
+```
+0      [main] DEBUG - Everything is going well
+12837  [main] DEBUG - Done.
+```
+
+### Using options in a custom converter
+
+Override `start()` to read options before the first event is processed:
+
+```java
+public class LimitedCallerConverter extends ClassicConverter {
+
+    private int depth = 1;
+
+    @Override
+    public void start() {
+        String opt = getFirstOption();
+        if (opt != null) {
+            try {
+                depth = Integer.parseInt(opt);
+            } catch (NumberFormatException e) {
+                addError("Invalid depth option: " + opt);
+            }
+        }
+        super.start();
+    }
+
+    @Override
+    public String convert(ILoggingEvent event) {
+        StackTraceElement[] data = event.getCallerData();
+        if (data == null || data.length == 0) return "?";
+        return data[Math.min(depth - 1, data.length - 1)].toString();
+    }
+}
+```
+
+Register and use it:
+
+```xml
+<conversionRule conversionWord="caller1" converterClass="com.example.LimitedCallerConverter" />
+<!-- In pattern: -->
+<pattern>%d %level %caller1{2} - %msg%n</pattern>
+```
+
+### Choosing between Layout and Converter
+
+| Concern | Custom Layout | Custom Converter |
+|---|---|---|
+| Output format | Fully custom | Standard pattern with one new `%word` |
+| Format modifiers (`%-5`, `%.30`) | Not available | Available automatically |
+| Access to all event fields | Yes | Yes (`ILoggingEvent`) |
+| Combine with ANSI colors | No | Yes (`%red(%myword)`) |
+| XML configuration | `LayoutWrappingEncoder` + `<layout>` | `<conversionRule>` |
+| Lifecycle hooks (`start`/`stop`) | Via `LayoutBase` | Via `DynamicConverter` |
+
+<Tip>
+  When your converter needs to emit data that must never appear in log output (for example, a sentinel value indicating "no data"), return `CoreConstants.EMPTY_STRING` from `convert()` rather than an empty string literal. This ensures consistent behavior when logback's internal checks inspect the output.
+</Tip>

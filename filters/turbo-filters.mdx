@@ -1,0 +1,430 @@
+---
+title: "Turbo filters"
+description: "TurboFilters are attached to the LoggerContext and evaluated before any logger-level check, making them the fastest way to accept or deny log events globally."
+keywords: ["logback", "turbo filter", "TurboFilter", "MDCFilter", "MarkerFilter", "DuplicateMessageFilter", "DynamicThresholdFilter", "ReconfigureOnChangeFilter", "LoggerContext"]
+---
+
+Regular [filters](/filters/overview) are evaluated after an `ILoggingEvent` has been fully constructed. TurboFilters intercept logging requests earlier — before the event object is created and before the logger's effective level is consulted. This makes them significantly cheaper when a request is denied, because no object allocation occurs.
+
+TurboFilters are attached to the `LoggerContext`, not to individual appenders, so they apply globally to every logger in the application.
+
+<Info>
+  Because TurboFilters run before the effective level check, a TurboFilter returning `ACCEPT` causes the event to be logged even if the logger's configured level would normally suppress it.
+</Info>
+
+## The decide() signature
+
+Unlike appender filters, which receive a fully constructed `ILoggingEvent`, TurboFilters receive the individual fields that would make up the event:
+
+```java
+// From TurboFilter.java
+public abstract FilterReply decide(
+    Marker marker,
+    Logger logger,
+    Level level,
+    String format,
+    Object[] params,
+    Throwable t
+);
+```
+
+The same `FilterReply` enum applies: `ACCEPT`, `NEUTRAL`, or `DENY`.
+
+<CardGroup cols={3}>
+  <Card title="ACCEPT" icon="circle-check">
+    The event bypasses the logger's effective-level check and is sent to appenders immediately.
+  </Card>
+  <Card title="NEUTRAL" icon="circle-minus">
+    The next TurboFilter in the chain is consulted. If none remain, the normal level check proceeds.
+  </Card>
+  <Card title="DENY" icon="circle-xmark">
+    The event is dropped before any `ILoggingEvent` is created.
+  </Card>
+</CardGroup>
+
+---
+
+## MDCFilter
+
+`MDCFilter` accepts or denies events based on whether the MDC contains a specific key-value pair. This is useful for enabling verbose logging only for specific users or requests.
+
+**Class:** `ch.qos.logback.classic.turbo.MDCFilter`
+
+```java
+// From MDCFilter.java
+public FilterReply decide(Marker marker, Logger logger, Level level,
+        String format, Object[] params, Throwable t) {
+    if (!isStarted()) {
+        return FilterReply.NEUTRAL;
+    }
+    String value = MDC.get(MDCKey);
+    if (this.value.equals(value)) {
+        return onMatch;
+    }
+    return onMismatch;
+}
+```
+
+### Configuration
+
+The following example accepts all events where the MDC key `username` equals `sebastien`:
+
+```xml turboFilters.xml
+<configuration>
+  <turboFilter class="ch.qos.logback.classic.turbo.MDCFilter">
+    <MDCKey>username</MDCKey>
+    <Value>sebastien</Value>
+    <OnMatch>ACCEPT</OnMatch>
+  </turboFilter>
+
+  <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>%date [%thread] %-5level %logger - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <root level="info">
+    <appender-ref ref="console" />
+  </root>
+</configuration>
+```
+
+### Parameters
+
+| Property | Type | Description |
+|---|---|---|
+| `MDCKey` | `String` | The MDC key to look up. Required. |
+| `Value` | `String` | The expected MDC value. Required. |
+| `OnMatch` | `FilterReply` | Reply when the MDC value matches. Defaults to `NEUTRAL`. |
+| `OnMismatch` | `FilterReply` | Reply when the MDC value does not match. Defaults to `NEUTRAL`. |
+
+---
+
+## MarkerFilter
+
+`MarkerFilter` accepts or denies events based on the SLF4J marker attached to the logging call. The match uses `Marker.contains()`, so child markers of the configured marker also match.
+
+**Class:** `ch.qos.logback.classic.turbo.MarkerFilter`
+
+```java
+// From MarkerFilter.java
+public FilterReply decide(Marker marker, Logger logger, Level level,
+        String format, Object[] params, Throwable t) {
+    if (!isStarted()) {
+        return FilterReply.NEUTRAL;
+    }
+    if (marker == null) {
+        return onMismatch;
+    }
+    if (marker.contains(markerToMatch)) {
+        return onMatch;
+    } else {
+        return onMismatch;
+    }
+}
+```
+
+### Configuration
+
+The following example denies all events carrying the `billing` marker:
+
+```xml turboFilters.xml
+<configuration>
+  <turboFilter class="ch.qos.logback.classic.turbo.MarkerFilter">
+    <Marker>billing</Marker>
+    <OnMatch>DENY</OnMatch>
+  </turboFilter>
+
+  <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>%date [%thread] %-5level %logger - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <root level="info">
+    <appender-ref ref="console" />
+  </root>
+</configuration>
+```
+
+### Parameters
+
+| Property | Type | Description |
+|---|---|---|
+| `Marker` | `String` | The marker name to match. Required. |
+| `OnMatch` | `FilterReply` | Reply when the marker matches. Defaults to `NEUTRAL`. |
+| `OnMismatch` | `FilterReply` | Reply when the marker does not match. Defaults to `NEUTRAL`. |
+
+---
+
+## DuplicateMessageFilter
+
+`DuplicateMessageFilter` suppresses repeated log messages. It maintains an LRU cache of recently logged message formats and counts how many times each has appeared. Once a message exceeds `allowedRepetitions`, subsequent occurrences are denied.
+
+**Class:** `ch.qos.logback.classic.turbo.DuplicateMessageFilter`
+
+Default values:
+
+```java
+// From DuplicateMessageFilter.java
+public static final int DEFAULT_CACHE_SIZE = 100;
+public static final int DEFAULT_ALLOWED_REPETITIONS = 5;
+```
+
+The decision logic:
+
+```java
+// From DuplicateMessageFilter.java
+public FilterReply decide(Marker marker, Logger logger, Level level,
+        String format, Object[] params, Throwable t) {
+    int count = msgCache.getMessageCountAndThenIncrement(format);
+    if (count <= allowedRepetitions) {
+        return FilterReply.NEUTRAL;
+    } else {
+        return FilterReply.DENY;
+    }
+}
+```
+
+<Note>
+  The filter tracks the raw message format string, not the formatted message. Two calls with the same format but different arguments count as the same message.
+</Note>
+
+### Configuration
+
+The following example enables duplicate suppression with default settings (5 allowed repetitions, cache of 100 messages):
+
+```xml duplicateMessage.xml
+<?xml version="1.0" encoding="UTF-8" ?>
+<configuration>
+  <turboFilter class="ch.qos.logback.classic.turbo.DuplicateMessageFilter" />
+
+  <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>%date [%thread] %-5level %logger - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <root level="info">
+    <appender-ref ref="console" />
+  </root>
+</configuration>
+```
+
+To customise the limits:
+
+```xml
+<turboFilter class="ch.qos.logback.classic.turbo.DuplicateMessageFilter">
+  <AllowedRepetitions>3</AllowedRepetitions>
+  <CacheSize>50</CacheSize>
+</turboFilter>
+```
+
+### Parameters
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `AllowedRepetitions` | `int` | `5` | Number of times a message is allowed before being suppressed. |
+| `CacheSize` | `int` | `100` | Number of unique message formats to track in the LRU cache. |
+
+---
+
+## DynamicThresholdFilter
+
+`DynamicThresholdFilter` maps MDC values to log level thresholds at configuration time. When a logging request arrives, the filter reads the MDC key you specify, looks up the associated threshold, and compares it to the event's level. This lets you enable fine-grained logging for specific users or tenants without redeploying.
+
+**Class:** `ch.qos.logback.classic.turbo.DynamicThresholdFilter`
+
+Default behaviour:
+
+```java
+// From DynamicThresholdFilter.java
+private Level defaultThreshold = Level.ERROR;
+private FilterReply onHigherOrEqual = FilterReply.NEUTRAL;
+private FilterReply onLower = FilterReply.DENY;
+```
+
+### Configuration example 1: per-user debug logging
+
+In this example, events logged under `com.mycompany` are allowed at `DEBUG` for `user1`, `TRACE` for `user2`, and `ERROR` for everyone else. Events from other loggers are constrained by the root level.
+
+```xml
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>TEST %d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <turboFilter class="ch.qos.logback.classic.turbo.DynamicThresholdFilter">
+    <Key>userId</Key>
+    <DefaultThreshold>ERROR</DefaultThreshold>
+    <MDCValueLevelPair>
+      <value>user1</value>
+      <level>DEBUG</level>
+    </MDCValueLevelPair>
+    <MDCValueLevelPair>
+      <value>user2</value>
+      <level>TRACE</level>
+    </MDCValueLevelPair>
+  </turboFilter>
+
+  <logger name="com.mycompany" level="TRACE"/>
+
+  <root level="ERROR">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+### Configuration example 2: bypass logger-level check entirely
+
+Setting `OnHigherOrEqual` to `ACCEPT` and `OnLower` to `DENY` makes the filter the sole decision-maker. Logger levels are never consulted.
+
+```xml
+<configuration>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <Pattern>TEST %d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</Pattern>
+    </layout>
+  </appender>
+
+  <turboFilter class="ch.qos.logback.classic.turbo.DynamicThresholdFilter">
+    <Key>userId</Key>
+    <DefaultThreshold>ERROR</DefaultThreshold>
+    <OnHigherOrEqual>ACCEPT</OnHigherOrEqual>
+    <OnLower>DENY</OnLower>
+    <MDCValueLevelPair>
+      <value>user1</value>
+      <level>TRACE</level>
+    </MDCValueLevelPair>
+    <MDCValueLevelPair>
+      <value>user2</value>
+      <level>TRACE</level>
+    </MDCValueLevelPair>
+  </turboFilter>
+
+  <root level="DEBUG">
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+### Parameters
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `Key` | `String` | — | MDC key whose value selects the threshold. Required. |
+| `DefaultThreshold` | `Level` | `ERROR` | Threshold applied when the MDC key is absent or its value has no mapping. |
+| `OnHigherOrEqual` | `FilterReply` | `NEUTRAL` | Reply when the event's level is at or above the threshold. |
+| `OnLower` | `FilterReply` | `DENY` | Reply when the event's level is below the threshold. |
+| `MDCValueLevelPair` | compound | — | Repeatable element mapping an MDC value to a level threshold. |
+
+---
+
+## ReconfigureOnChangeFilter
+
+`ReconfigureOnChangeFilter` is an internal TurboFilter that Logback installs automatically when you set `scan="true"` on `<configuration>`. It periodically checks whether the configuration file has changed and triggers a reload if it has.
+
+```xml
+<configuration scan="true" scanPeriod="30 seconds">
+  <!-- ... -->
+</configuration>
+```
+
+You do not need to declare this filter manually. It is listed here for completeness because it appears in the TurboFilter chain when scanning is enabled.
+
+---
+
+## Writing a custom TurboFilter
+
+Extend `TurboFilter` and implement `decide()` using the individual parameters rather than an event object.
+
+```java SampleTurboFilter.java
+package chapters.filters;
+
+import org.slf4j.Marker;
+import org.slf4j.MarkerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
+
+public class SampleTurboFilter extends TurboFilter {
+
+    String marker;
+    Marker markerToAccept;
+
+    @Override
+    public FilterReply decide(Marker marker, Logger logger, Level level,
+            String format, Object[] params, Throwable t) {
+        if (!isStarted()) {
+            return FilterReply.NEUTRAL;
+        }
+        if ((markerToAccept.equals(marker))) {
+            return FilterReply.ACCEPT;
+        } else {
+            return FilterReply.NEUTRAL;
+        }
+    }
+
+    public String getMarker() {
+        return marker;
+    }
+
+    public void setMarker(String markerStr) {
+        this.marker = markerStr;
+    }
+
+    @Override
+    public void start() {
+        if (marker != null && marker.trim().length() > 0) {
+            markerToAccept = MarkerFactory.getMarker(marker);
+            super.start();
+        }
+    }
+}
+```
+
+Register it with `<turboFilter>` directly inside `<configuration>` — not inside an appender:
+
+```xml sampleTurboFilterConfig.xml
+<configuration>
+  <turboFilter class="chapters.filters.SampleTurboFilter">
+    <Marker>sample</Marker>
+  </turboFilter>
+
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <layout class="ch.qos.logback.classic.PatternLayout">
+      <pattern>%-4relative [%thread] %-5level %logger - %msg%n</pattern>
+    </layout>
+  </appender>
+
+  <root>
+    <appender-ref ref="STDOUT" />
+  </root>
+</configuration>
+```
+
+<Steps>
+  <Step title="Extend TurboFilter">
+    Subclass `ch.qos.logback.classic.turbo.TurboFilter`.
+  </Step>
+  <Step title="Implement decide()">
+    The method receives `Marker`, `Logger`, `Level`, the format string, an `Object[]` of arguments, and a `Throwable`. Return `ACCEPT`, `NEUTRAL`, or `DENY`. Always return `NEUTRAL` when `!isStarted()`.
+  </Step>
+  <Step title="Implement start()">
+    Validate required properties and call `super.start()` only when all required configuration is present.
+  </Step>
+  <Step title="Add configurable properties">
+    Expose setter methods for any XML-configurable properties. Joran binds XML element content to setters by name.
+  </Step>
+  <Step title="Register in XML">
+    Add a `<turboFilter class="...">` element inside `<configuration>`, before any `<appender>` declarations.
+  </Step>
+</Steps>
+
+<Warning>
+  TurboFilters run on every logging call, including those that are ultimately suppressed. Keep the `decide()` implementation fast. Avoid blocking I/O, synchronisation on shared state, or expensive computation.
+</Warning>

@@ -1,0 +1,352 @@
+---
+title: 'LoggerContext'
+description: 'API reference for ch.qos.logback.classic.LoggerContext — the central registry of all loggers and the ILoggerFactory implementation.'
+---
+
+## Overview
+
+```java
+package ch.qos.logback.classic;
+
+public class LoggerContext extends ContextBase
+    implements ILoggerFactory, LifeCycle
+```
+
+`LoggerContext` is the backbone of a logback-classic installation. Every `Logger` instance belongs to exactly one context. The context acts as an `ILoggerFactory` (it manufactures and caches `Logger` instances), manages the lifecycle of all attached components, and holds context-wide properties accessible from layouts and encoders.
+
+Logback registers a `LoggerContext` with SLF4J at startup. You can retrieve it through the SLF4J API:
+
+```java
+import ch.qos.logback.classic.LoggerContext;
+import org.slf4j.LoggerFactory;
+
+LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+```
+
+---
+
+## Logger creation and lookup
+
+### `getLogger(String name)`
+
+```java
+public Logger getLogger(final String name)
+```
+
+Returns the `Logger` with the given name, creating it (and any intermediate parent loggers) if it does not yet exist. The logger is cached in an internal `ConcurrentHashMap`.
+
+<ParamField path="name" type="String" required>
+  The logger name. Must not be `null`. Pass `Logger.ROOT_LOGGER_NAME` (`"ROOT"`) to obtain the root logger.
+</ParamField>
+
+<ResponseField name="return" type="Logger">
+  The named logger instance. Never `null`.
+</ResponseField>
+
+### `getLogger(Class<?> clazz)`
+
+```java
+public final Logger getLogger(final Class<?> clazz)
+```
+
+Convenience overload equivalent to `getLogger(clazz.getName())`.
+
+<ParamField path="clazz" type="Class<?>" required>
+  The class whose fully qualified name is used as the logger name.
+</ParamField>
+
+<ResponseField name="return" type="Logger">
+  The named logger instance.
+</ResponseField>
+
+### `exists(String name)`
+
+```java
+public Logger exists(String name)
+```
+
+Checks whether a logger with the given name already exists in the cache without creating it.
+
+<ParamField path="name" type="String" required>
+  The logger name to look up.
+</ParamField>
+
+<ResponseField name="return" type="Logger">
+  The logger if it exists in the cache, or `null` if it has not been created yet.
+</ResponseField>
+
+### `getLoggerList()`
+
+```java
+public List<Logger> getLoggerList()
+```
+
+Returns a snapshot of all loggers currently registered in this context, sorted by name.
+
+<ResponseField name="return" type="List<Logger>">
+  A new list of all known logger instances sorted alphabetically. The root logger is included.
+</ResponseField>
+
+---
+
+## Lifecycle
+
+### `start()`
+
+```java
+public void start()
+```
+
+Starts the context and fires `onStart` to all registered `LoggerContextListener` instances. Called automatically in the `LoggerContext` constructor.
+
+### `stop()`
+
+```java
+public void stop()
+```
+
+Resets the context (calls `reset()`) then fires `onStop` to all listeners and marks the context as stopped. Call this during application shutdown to flush and close all appenders.
+
+### `reset()`
+
+```java
+public void reset()
+```
+
+Performs a full configuration reset without stopping the context:
+
+- Closes and detaches all appenders recursively.
+- Resets the level of all loggers to `DEBUG` (root) or `null` (others).
+- Resets additivity on all loggers to `true`.
+- Stops and removes all turbo filters.
+- Cancels all scheduled tasks.
+- Fires `onReset` to all reset-resistant listeners.
+- Removes non-reset-resistant status listeners and context listeners.
+
+<Warning>
+  Internal status messages survive a reset; they are never cleared.
+</Warning>
+
+---
+
+## Properties
+
+Properties stored on the context are available to layouts and encoders via conversion specifiers such as `%property{key}`.
+
+### `putProperty(String key, String val)`
+
+```java
+public void putProperty(String key, String val)
+```
+
+Stores a context-wide string property.
+
+<ParamField path="key" type="String" required>
+  The property name.
+</ParamField>
+<ParamField path="val" type="String" required>
+  The property value.
+</ParamField>
+
+### `getProperty(String key)`
+
+```java
+public String getProperty(String key)
+```
+
+<ParamField path="key" type="String" required>
+  The property name to look up.
+</ParamField>
+
+<ResponseField name="return" type="String">
+  The property value, or `null` if not set.
+</ResponseField>
+
+### `getCopyOfPropertyMap()`
+
+```java
+public Map<String, String> getCopyOfPropertyMap()
+```
+
+<ResponseField name="return" type="Map<String, String>">
+  A copy of the current property map. Modifications to the returned map do not affect the context.
+</ResponseField>
+
+---
+
+## TurboFilters
+
+TurboFilters are evaluated before logger-level checks and can accept or deny events globally across all loggers.
+
+### `addTurboFilter(TurboFilter newFilter)`
+
+```java
+public void addTurboFilter(TurboFilter newFilter)
+```
+
+Appends a turbo filter to the context's filter chain.
+
+<ParamField path="newFilter" type="TurboFilter" required>
+  The turbo filter to add.
+</ParamField>
+
+### `resetTurboFilterList()`
+
+```java
+public void resetTurboFilterList()
+```
+
+Stops all registered turbo filters and clears the filter chain.
+
+### `getTurboFilterList()`
+
+```java
+public TurboFilterList getTurboFilterList()
+```
+
+<ResponseField name="return" type="TurboFilterList">
+  The live (not a copy) list of turbo filters. Use `addTurboFilter` and `resetTurboFilterList` to modify it.
+</ResponseField>
+
+---
+
+## Caller data depth
+
+### `getMaxCallerDataDepth()`
+
+```java
+public int getMaxCallerDataDepth()
+```
+
+<ResponseField name="return" type="int">
+  The maximum number of stack frames collected as caller data for a logging event.
+</ResponseField>
+
+### `setMaxCallerDataDepth(int maxCallerDataDepth)`
+
+```java
+public void setMaxCallerDataDepth(int maxCallerDataDepth)
+```
+
+Sets how many stack frames are captured when caller data is requested (e.g., by a layout using `%caller`).
+
+<ParamField path="maxCallerDataDepth" type="int" required>
+  The maximum stack depth. Default is `ClassicConstants.DEFAULT_MAX_CALLEDER_DATA_DEPTH`.
+</ParamField>
+
+---
+
+## Packaging data
+
+### `isPackagingDataEnabled()`
+
+```java
+public boolean isPackagingDataEnabled()
+```
+
+<ResponseField name="return" type="boolean">
+  `true` if JAR file and version information is included in stack traces.
+</ResponseField>
+
+### `setPackagingDataEnabled(boolean packagingDataEnabled)`
+
+```java
+public void setPackagingDataEnabled(boolean packagingDataEnabled)
+```
+
+<ParamField path="packagingDataEnabled" type="boolean" required>
+  Set to `true` to enable JAR/version annotation in stack traces. Default is `false`.
+</ParamField>
+
+---
+
+## Listeners
+
+### `addListener(LoggerContextListener listener)`
+
+```java
+public void addListener(LoggerContextListener listener)
+```
+
+Registers a listener that is notified of context lifecycle events (`onStart`, `onStop`, `onReset`) and level changes (`onLevelChange`).
+
+<ParamField path="listener" type="LoggerContextListener" required>
+  The listener to register.
+</ParamField>
+
+### `removeListener(LoggerContextListener listener)`
+
+```java
+public void removeListener(LoggerContextListener listener)
+```
+
+<ParamField path="listener" type="LoggerContextListener" required>
+  The listener to remove.
+</ParamField>
+
+### `getCopyOfListenerList()`
+
+```java
+public List<LoggerContextListener> getCopyOfListenerList()
+```
+
+<ResponseField name="return" type="List<LoggerContextListener>">
+  A snapshot copy of the registered listener list.
+</ResponseField>
+
+---
+
+## Status management
+
+The context exposes a `StatusManager` (inherited from `ContextBase`) that collects internal logback status messages.
+
+```java
+StatusManager sm = context.getStatusManager();
+sm.add(new InfoStatus("Configuration loaded", context));
+```
+
+Use `new StatusPrinter2().print(context)` to dump all status messages to the console — useful for diagnosing configuration problems. (`StatusPrinter2` is in `ch.qos.logback.core.util`; the older static `StatusPrinter` class is deprecated.)
+
+---
+
+## Framework packages
+
+### `getFrameworkPackages()`
+
+```java
+public List<String> getFrameworkPackages()
+```
+
+Returns the list of package prefixes treated as part of the logging framework. Stack frames from these packages are excluded when computing the caller of a log statement.
+
+<ResponseField name="return" type="List<String>">
+  A live list of framework package prefixes (e.g., `"org.apache.commons.logging"`).
+</ResponseField>
+
+---
+
+## Example usage
+
+```java
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import org.slf4j.LoggerFactory;
+
+// Obtain the context
+LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+
+// Store a property accessible from patterns
+context.putProperty("applicationName", "my-service");
+
+// List all known loggers
+for (Logger logger : context.getLoggerList()) {
+    System.out.println(logger.getName() + " -> " + logger.getEffectiveLevel());
+}
+
+// Raise the log level of a specific logger programmatically
+context.getLogger("com.example.noisy.Library").setLevel(Level.WARN);
+
+// Programmatic configuration reset (e.g., before re-reading config)
+context.reset();
+```

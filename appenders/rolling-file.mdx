@@ -1,0 +1,306 @@
+---
+title: "RollingFileAppender"
+description: "Automatically roll log files by time, size, or a combination of both using RollingFileAppender with TimeBasedRollingPolicy, SizeAndTimeBasedRollingPolicy, or FixedWindowRollingPolicy."
+---
+
+`ch.qos.logback.core.rolling.RollingFileAppender` extends `FileAppender` by adding the ability to automatically **roll over** to a new file when a triggering condition is met. It delegates the mechanics of rollover and naming to two companion interfaces:
+
+- **`RollingPolicy`** — decides when to roll and how to rename/compress the old file.
+- **`TriggeringPolicy`** — decides whether the current event should trigger a rollover.
+
+Some policies (like `TimeBasedRollingPolicy`) implement both interfaces and serve as both the rolling and triggering policy in one.
+
+<Note>
+  `RollingFileAppender` forces `append=true` regardless of configuration. Truncating files on rollover would risk data loss.
+</Note>
+
+---
+
+## TimeBasedRollingPolicy
+
+`ch.qos.logback.core.rolling.TimeBasedRollingPolicy` rolls the log file once per time period — daily, hourly, or monthly — as inferred from the date pattern in `fileNamePattern`. It implements both `RollingPolicy` and `TriggeringPolicy`.
+
+### Configuration properties
+
+<ParamField body="fileNamePattern" type="string" required>
+  A pattern for archived file names. Must contain a `%d` conversion token, which determines the rollover period. The date format inside `%d{...}` follows `java.text.SimpleDateFormat`. Examples:
+  - `%d{yyyy-MM-dd}` → daily rollover
+  - `%d{yyyy-MM-dd_HH}` → hourly rollover
+  - `%d{yyyy-MM}` → monthly rollover
+  
+  Append `.gz` or `.zip` to the pattern to enable automatic compression of archived files:
+  - `app.%d{yyyy-MM-dd}.log.gz` → daily, gzip-compressed
+  - `app.%d{yyyy-MM-dd}.log.zip` → daily, zip-compressed
+</ParamField>
+
+<ParamField body="maxHistory" type="int" default="unbounded">
+  Maximum number of archive files to keep. Older archives are deleted automatically. When combined with `totalSizeCap`, archives may be removed sooner to respect the cap.
+</ParamField>
+
+<ParamField body="totalSizeCap" type="FileSize" default="unbounded">
+  Maximum total size of all archive files. When the cap is exceeded, the oldest archives are removed. Requires `maxHistory` to be set.
+</ParamField>
+
+<ParamField body="cleanHistoryOnStart" type="boolean" default="false">
+  When `true`, archive cleanup is run at application startup rather than waiting for the first rollover. Useful when the application is restarted frequently.
+</ParamField>
+
+### Daily rollover example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-RollingTimeBased.xml
+<configuration>
+
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>logFile.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+      <!-- daily rollover -->
+      <fileNamePattern>logFile.%d{yyyy-MM-dd}.log</fileNamePattern>
+
+      <!-- keep 30 days' worth of history capped at 3GB total size -->
+      <maxHistory>30</maxHistory>
+      <totalSizeCap>3GB</totalSizeCap>
+    </rollingPolicy>
+
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+### Omitting the active file name
+
+When you omit the `<file>` element, the active log file's name is computed from `fileNamePattern` for the current period. The file is renamed at rollover time — no separate active file name is needed:
+
+```xml
+<appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+  <!-- No <file> element: active file name derived from pattern -->
+  <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+    <fileNamePattern>/var/log/myapp/app.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+    <maxHistory>60</maxHistory>
+    <totalSizeCap>5GB</totalSizeCap>
+  </rollingPolicy>
+  <encoder>
+    <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+<Tip>
+  Providing an explicit `<file>` element (like `logFile.log`) keeps the active file at a predictable path, which is convenient for tools that tail the current log. Without it, the active file name changes each period.
+</Tip>
+
+---
+
+## SizeAndTimeBasedRollingPolicy
+
+`ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy` extends `TimeBasedRollingPolicy` and adds a per-file **size cap**. Within each time period, the log file is rolled over whenever it reaches `maxFileSize`, producing multiple numbered archives for that period.
+
+The `fileNamePattern` must contain both a `%d` token and a `%i` (integer) index token.
+
+### Additional property
+
+<ParamField body="maxFileSize" type="FileSize" required>
+  Maximum size of a single log file before it is rolled within the current period. Examples: `10MB`, `100MB`, `1GB`.
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-sizeAndTime.xml
+<configuration>
+
+  <statusListener class="ch.qos.logback.core.status.OnConsoleStatusListener" />
+
+  <appender name="ROLLING" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>mylog.txt</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <!-- rollover daily -->
+      <fileNamePattern>mylog-%d{yyyy-MM-dd'T'HHmmss}.%i.txt</fileNamePattern>
+      <maxFileSize>100</maxFileSize>
+      <maxHistory>2</maxHistory>
+      <totalSizeCap>200</totalSizeCap>
+    </rollingPolicy>
+    <encoder>
+      <pattern>%msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="debug">
+    <appender-ref ref="ROLLING" />
+  </root>
+
+</configuration>
+```
+
+A more typical production configuration with sensible units:
+
+```xml
+<appender name="ROLLING" class="ch.qos.logback.core.rolling.RollingFileAppender">
+  <file>app.log</file>
+  <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+    <fileNamePattern>app.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+    <maxFileSize>50MB</maxFileSize>
+    <maxHistory>30</maxHistory>
+    <totalSizeCap>3GB</totalSizeCap>
+  </rollingPolicy>
+  <encoder>
+    <pattern>%d{ISO8601} %-5level %logger{36} - %msg%n</pattern>
+  </encoder>
+</appender>
+```
+
+<Warning>
+  If `totalSizeCap` is set much smaller than `maxFileSize`, Logback logs a warning during startup because the cap is smaller than a single compressed file could plausibly be.
+</Warning>
+
+---
+
+## FixedWindowRollingPolicy
+
+`ch.qos.logback.core.rolling.FixedWindowRollingPolicy` uses a numbered sliding window. When a rollover is triggered:
+
+1. The oldest file (at index `maxIndex`) is deleted.
+2. Files at indices `minIndex` through `maxIndex-1` are renamed to `minIndex+1` through `maxIndex`.
+3. The active log file is moved (or compressed) to `minIndex`.
+
+Unlike the time-based policies, `FixedWindowRollingPolicy` does **not** implement `TriggeringPolicy`. You must pair it with a separate `TriggeringPolicy` — almost always `SizeBasedTriggeringPolicy`.
+
+### Configuration properties
+
+<ParamField body="fileNamePattern" type="string" required>
+  Pattern for archive file names. Must contain a `%i` integer token. May end in `.gz` or `.zip` for compression. Example: `app.%i.log.zip`.
+</ParamField>
+
+<ParamField body="minIndex" type="int" default="1">
+  Lowest index in the window. Typically `1`.
+</ParamField>
+
+<ParamField body="maxIndex" type="int" default="7">
+  Highest index in the window. The maximum supported window size is 20. Larger values are silently capped.
+</ParamField>
+
+### SizeBasedTriggeringPolicy
+
+<ParamField body="maxFileSize" type="FileSize" default="10MB">
+  The file size at which a rollover is triggered.
+</ParamField>
+
+### Example
+
+This is the exact configuration from the Logback examples repository:
+
+```xml logback-RollingFixedWindow.xml
+<configuration>
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+
+    <file>testFile.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
+      <fileNamePattern>testFile.%i.log.zip</fileNamePattern>
+      <minIndex>1</minIndex>
+      <maxIndex>3</maxIndex>
+    </rollingPolicy>
+
+    <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
+      <maxFileSize>5MB</maxFileSize>
+    </triggeringPolicy>
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+With `maxIndex=3` and `minIndex=1`, Logback keeps at most three archived files (`testFile.1.log.zip`, `testFile.2.log.zip`, `testFile.3.log.zip`) plus the active `testFile.log`. When a fourth rollover occurs, `testFile.3.log.zip` is deleted.
+
+<Note>
+  `FixedWindowRollingPolicy` requires an explicit `<file>` element on the parent `RollingFileAppender`. It does not support prudent mode.
+</Note>
+
+---
+
+## Prudent mode for multiple JVMs
+
+`TimeBasedRollingPolicy` supports prudent mode for multiple JVM instances writing to the same rolling log file. Set `<prudent>true</prudent>` on the `RollingFileAppender`:
+
+```xml logback-PrudentTimeBasedRolling.xml
+<configuration>
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+
+    <!-- Support multiple-JVMs writing to the same log file -->
+    <prudent>true</prudent>
+    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+      <fileNamePattern>logFile.%d{yyyy-MM-dd}.log</fileNamePattern>
+      <maxHistory>30</maxHistory>
+      <totalSizeCap>3GB</totalSizeCap>
+    </rollingPolicy>
+
+    <encoder>
+      <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <root level="DEBUG">
+    <appender-ref ref="FILE" />
+  </root>
+</configuration>
+```
+
+<Warning>
+  Prudent mode is not compatible with compression. If you enable compression (`.gz` or `.zip`) in `fileNamePattern` while `prudent` is `true`, Logback will log an error and the appender will not start. `SizeAndTimeBasedRollingPolicy` and `FixedWindowRollingPolicy` do not support prudent mode at all.
+</Warning>
+
+---
+
+## Choosing a policy
+
+<Tabs>
+  <Tab title="Time only (daily/hourly)">
+    Use `TimeBasedRollingPolicy`. The simplest and most common choice.
+
+    ```xml
+    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+      <fileNamePattern>app.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+      <maxHistory>30</maxHistory>
+      <totalSizeCap>5GB</totalSizeCap>
+    </rollingPolicy>
+    ```
+  </Tab>
+  <Tab title="Size and time">
+    Use `SizeAndTimeBasedRollingPolicy` when daily files can grow very large and need to be split by size too.
+
+    ```xml
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <fileNamePattern>app.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+      <maxFileSize>100MB</maxFileSize>
+      <maxHistory>30</maxHistory>
+      <totalSizeCap>10GB</totalSizeCap>
+    </rollingPolicy>
+    ```
+  </Tab>
+  <Tab title="Fixed window (size only)">
+    Use `FixedWindowRollingPolicy` + `SizeBasedTriggeringPolicy` when you need a bounded set of numbered backup files.
+
+    ```xml
+    <rollingPolicy class="ch.qos.logback.core.rolling.FixedWindowRollingPolicy">
+      <fileNamePattern>app.%i.log.gz</fileNamePattern>
+      <minIndex>1</minIndex>
+      <maxIndex>5</maxIndex>
+    </rollingPolicy>
+    <triggeringPolicy class="ch.qos.logback.core.rolling.SizeBasedTriggeringPolicy">
+      <maxFileSize>20MB</maxFileSize>
+    </triggeringPolicy>
+    ```
+  </Tab>
+</Tabs>
